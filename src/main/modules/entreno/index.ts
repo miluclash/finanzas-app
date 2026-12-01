@@ -5,12 +5,14 @@
 // las tablas de Entreno y sus datos iniciales.
 import { ENTRENO_CHART_METRICS, entrenoMetricOptions } from '@shared/modules/entreno/metrics'
 import { defineModule, type MetricDef } from '../../core/registry'
+import { ENTRENO_AI_TOOLS } from './aiTools'
 import { restoreEntrenoJson } from './exports'
 import { createEntrenoHandlers, isEmpty } from './handlers'
 import { metricsServiceFor } from './metrics'
 import { MIGRATIONS } from './migrations'
 import { autosaveWeeks } from './planning'
 import { seedEntreno } from './seed'
+import { entrenoSuggestions } from './suggestions'
 
 /**
  * Métricas con el contrato del núcleo (`entreno.<id>`). Calculan sobre el contexto de métricas en
@@ -29,7 +31,8 @@ export const entrenoModule = defineModule({
   restoreJson: (ctx, obj) => restoreEntrenoJson(ctx, obj),
   metrics,
   metricOptions: (ctx, kind) => entrenoMetricOptions(metricsServiceFor(ctx).context(), kind),
-  aiTools: [],
+  aiTools: ENTRENO_AI_TOOLS,
+  suggestions: entrenoSuggestions,
   seed: (db) => seedEntreno(db),
   // Guarda con el boceto las semanas empezadas sin plan (no escribe nada si no falta ninguna).
   startup: (ctx) => void autosaveWeeks(ctx.db, ctx.today()),
