@@ -4,6 +4,12 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+### Depuración de las respuestas de Ollama
+
+- El modelo sigue cargado 10 minutos desde su última respuesta (`keep_alive`, antes eran 5), así que solo la primera pregunta paga la carga, de unos 11–12 s.
+- Logs de depuración del proveedor en la consola del proceso principal (número de herramientas y tamaño, y cada línea de la respuesta con su hora). Con la app instalada no se ven.
+- Nuevo `docs/PROBLEMAS.md` con el diagnóstico, las medidas y lo que queda pendiente.
+
 ### F6 IA local (evolución a panel de vida)
 
 - **Asistente en el panel lateral**, con un modelo local de Ollama (por defecto `qwen3:8b`). No se conecta a nada fuera de tu equipo.
