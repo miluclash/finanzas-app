@@ -4,6 +4,10 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+## 0.7.0 (04/12/2026)
+
+Primera versión con el asistente de IA local (fase F6 de la evolución a panel de vida): un chat con un modelo de Ollama en el panel lateral, que lee tus datos de Finanzas y Entreno y propone cambios que confirmas tú. Para usarlo necesitas Ollama instalado y un modelo descargado (por defecto `qwen3:8b`); se activa en Ajustes › Asistente. Sin Ollama, el resto de la app funciona igual. Al abrir tu base por primera vez, la app hace la copia `antes-de-migrar` y crea las tablas nuevas del asistente; tus datos de Finanzas no cambian.
+
 ### Depuración de las respuestas de Ollama
 
 - El modelo sigue cargado 10 minutos desde su última respuesta (`keep_alive`, antes eran 5), así que solo la primera pregunta paga la carga, de unos 11–12 s.
