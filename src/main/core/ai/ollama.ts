@@ -213,7 +213,7 @@ export class OllamaProvider implements LlmProvider {
       messages: toOllamaMessages(req.messages),
       stream: true,
       think: req.think === true,
-      keep_alive:'10m',
+      keep_alive: '10m',
       options: { num_ctx: this.numCtx }
     }
     if (req.tools?.length)
@@ -224,7 +224,7 @@ export class OllamaProvider implements LlmProvider {
       // Un modelo sin modo de razonamiento rechaza el campo `think` (aunque sea false): se reintenta sin él.
       for (let attempt = 0; attempt < 2 && !res; attempt++) {
         let r: Response
-        console.log('n:', req.tools?.length, '| chars:', JSON.stringify(body.tools ?? []).length)        
+        console.log('n:', req.tools?.length, '| chars:', JSON.stringify(body.tools ?? []).length)
         try {
           r = await fetch(url, {
             method: 'POST',
