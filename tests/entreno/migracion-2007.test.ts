@@ -190,6 +190,8 @@ describe('series y rutinas con los campos nuevos', () => {
     await expect(mal({ phase: 'RAPIDO' })).rejects.toThrow(/Fase no válida/)
     await expect(mal({ restSeconds: -10 })).rejects.toThrow(/negativo/)
     await expect(mal({ restSeconds: 12.5 })).rejects.toThrow(/entero/)
+    await expect(mal({ distanceKm: 1000.5 })).rejects.toThrow('La distancia no puede pasar de 1000 km')
+    await expect(mal({ distanceKm: 1000 })).resolves.toMatchObject({ setCount: 1 })
 
     // Exportar a JSON y restaurar en otra app conserva las columnas nuevas.
     const exported = exportJsonObject(app.db)
@@ -243,6 +245,7 @@ describe('series y rutinas con los campos nuevos', () => {
     const mal = (item: Record<string, unknown>) => h['entreno:routines.save']({ name: 'Otra', kind: 'SWIM', items: [{ exerciseId: crol, ...item }] })
     await expect(mal({ targetDistanceKm: -1 })).rejects.toThrow(/negativo/)
     await expect(mal({ targetRestSeconds: 2.5 })).rejects.toThrow(/entero/)
+    await expect(mal({ targetDistanceKm: 1500 })).rejects.toThrow('La distancia no puede pasar de 1000 km')
     await expect(mal({ phase: 'FAST' })).rejects.toThrow(/Fase no válida/)
   })
 

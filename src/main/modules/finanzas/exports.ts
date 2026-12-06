@@ -58,8 +58,7 @@ export function restoreFromJson(s: AppState, obj: unknown): void {
   const o = obj as ReturnType<typeof exportJsonObject>
   if (!o || o.app !== 'finanzas-app' || !o.tables) throw new UserError('El JSON no es una exportación de esta app.')
   s.db.tx(() => {
-    for (const t of [...FIN_TABLES].reverse()) s.db.run(`DELETE FROM ${t}`)
-    wipeData(s)
+    wipeData(s) // también vacía los atajos
     s.db.run('DELETE FROM settings')
     for (const t of TABLE_ORDER) {
       const rows = (o.tables[t] ?? []) as Record<string, string | number | null>[]

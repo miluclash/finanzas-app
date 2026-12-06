@@ -39,6 +39,15 @@ const optId = id.nullable().optional().transform((v) => v ?? null)
 const nonNegInt = z.number().int('Tiene que ser un número entero').min(0, 'No puede ser negativo')
 const optNonNegInt = nonNegInt.nullable().optional().transform((v) => v ?? null)
 const optNonNeg = z.number().min(0, 'No puede ser negativo').nullable().optional().transform((v) => v ?? null)
+/** Distancia en km de una serie o un objetivo: no negativa y como mucho 1000 km (evita errores de unidades). */
+export const DISTANCE_KM_MAX = 1000
+const optDistanceKm = z
+  .number()
+  .min(0, 'No puede ser negativo')
+  .max(DISTANCE_KM_MAX, `La distancia no puede pasar de ${DISTANCE_KM_MAX} km`)
+  .nullable()
+  .optional()
+  .transform((v) => v ?? null)
 const optNumber = z.number().nullable().optional().transform((v) => v ?? null)
 const rpe = z.number().min(1, 'El RPE va de 1 a 10').max(10, 'El RPE va de 1 a 10')
 export const HyroxStationSchema = z.custom<HyroxStation>(isHyroxStation, 'Estación HYROX no válida')
@@ -78,7 +87,7 @@ const ManualSetSchema = z.object({
   setType: z.enum(SET_TYPES).default('normal'),
   weightKg: optNumber,
   reps: optNonNegInt,
-  distanceKm: optNonNeg,
+  distanceKm: optDistanceKm,
   durationSeconds: optNonNegInt,
   rpe: rpe.nullable().optional().transform((v) => v ?? null),
   notes: optText,
@@ -238,7 +247,7 @@ const RoutineItemSchema = z
     targetRpe: rpe.nullable().optional().transform((v) => v ?? null),
     notes: optText,
     // F7: objetivos de natación (y carrera)
-    targetDistanceKm: optNonNeg,
+    targetDistanceKm: optDistanceKm,
     targetRestSeconds: optNonNegInt,
     phase: swimPhase
   })
