@@ -118,7 +118,7 @@ describe('asistente: respuestas y eventos', () => {
     const r = await ask('¿Cuánto gasté en ocio este mes de noviembre?')
     expect(store.threads).toHaveLength(1)
     expect(store.threads[0].title).toBe('¿Cuánto gasté en ocio este mes de noviembre?')
-    expect(store.threads[0].model).toBe('qwen3:8b')
+    expect(store.threads[0].model).toBe('qwen3.5:9b')
     expect(store.messages.map((m) => [m.role, m.content])).toEqual([
       ['user', '¿Cuánto gasté en ocio este mes de noviembre?'],
       ['assistant', 'Hola, ¿qué tal?']
@@ -128,7 +128,7 @@ describe('asistente: respuestas y eventos', () => {
     expect(log.events.every((e) => e.runId === r.runId && e.threadId === r.threadId)).toBe(true)
     const req = provider.requests[0]
     expect(req.messages[0].role).toBe('system')
-    expect(req.model).toBe('qwen3:8b')
+    expect(req.model).toBe('qwen3.5:9b')
     expect(req.think).toBe(false)
     expect(req.tools?.map((t) => t.name)).toEqual(['core_eco', 'core_enorme', 'core_falla', 'core_cosas_poner'])
   })
@@ -382,9 +382,9 @@ describe('asistente: estado y sugerencias', () => {
     s.provider.models = [{ name: 'llama3.2:latest' }]
     const missing = await s.assistant.status()
     expect(missing.state).toBe('model_missing')
-    expect(missing.message).toContain('ollama pull qwen3:8b')
+    expect(missing.message).toContain('ollama pull qwen3.5:9b')
     expect(missing.message).toContain('llama3.2:latest')
-    s.provider.models = [{ name: 'qwen3:8b' }]
+    s.provider.models = [{ name: 'qwen3.5:9b' }]
     expect((await s.assistant.status()).state).toBe('ready')
     s.settings.value.model = 'mistral'
     s.provider.models = [{ name: 'mistral:latest' }]
@@ -392,11 +392,11 @@ describe('asistente: estado y sugerencias', () => {
   })
 
   it('sameModel: «modelo» y «modelo:latest» son el mismo', () => {
-    expect(sameModel('qwen3:8b', 'qwen3:8b')).toBe(true)
+    expect(sameModel('qwen3.5:9b', 'qwen3.5:9b')).toBe(true)
     expect(sameModel('mistral', 'mistral:latest')).toBe(true)
     expect(sameModel('Mistral:Latest', 'mistral')).toBe(true)
-    expect(sameModel('qwen3:8b', 'qwen3:14b')).toBe(false)
-    expect(sameModel('qwen3', 'qwen3:8b')).toBe(false)
+    expect(sameModel('qwen3.5:9b', 'qwen3.5:14b')).toBe(false)
+    expect(sameModel('qwen3.5', 'qwen3.5:9b')).toBe(false)
   })
 
   it('collectSuggestions: un módulo que falla no tumba los demás y no se repiten ids', () => {

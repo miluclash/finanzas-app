@@ -61,7 +61,7 @@ import {
   messagesChars,
   toolsChars
 } from './contextBudget'
-import { RELATIVE_DATE_HELP, mondayOfDate, resolveDateArgs } from './fechas'
+import { RELATIVE_DATE_HELP, resolveDateArgs } from './fechas'
 import { LlmError } from './llmError'
 import { StaleChangeError } from './toolkit'
 import { classifyQuestion, toolsForScope, type ToolScope } from './toolFilter'
@@ -115,11 +115,22 @@ export function longDate(iso: string): string {
   return `${WEEKDAYS[wd]}, ${d} de ${MONTHS[m - 1]} de ${y}`
 }
 
-/** «lunes 2026-11-23, martes 2026-11-24, …» de la semana (lunes a domingo) de `today`. */
-export function weekDays(today: string): string {
-  const monday = mondayOfDate(today)
-  const names = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
-  return names.map((n, i) => `${n} ${addDays(monday, i)}`).join(', ')
+const DAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado']
+const dayName = (iso: string) => DAY_NAMES[new Date(`${iso}T12:00:00Z`).getUTCDay()]
+
+/**
+ * «ayer sábado 2026-12-05, hoy domingo 2026-12-06, mañana lunes 2026-12-07, martes 2026-12-08, …»: de
+ * ayer a dentro de seis días. Con la regla de los días de la semana (el próximo, hoy incluido), cada
+ * nombre de la lista es justo la fecha que le corresponde.
+ */
+export function nearbyDays(today: string): string {
+  const out: string[] = []
+  for (let i = -1; i <= 6; i++) {
+    const d = addDays(today, i)
+    const tag = i === -1 ? 'ayer ' : i === 0 ? 'hoy ' : i === 1 ? 'mañana ' : ''
+    out.push(`${tag}${dayName(d)} ${d}`)
+  }
+  return out.join(', ')
 }
 
 /** Prompt de sistema (español de España, con la fecha de hoy). No nombra la app. */
@@ -127,13 +138,13 @@ export function systemPrompt(today: string): string {
   return [
     'Eres un asistente personal que funciona en local, dentro de una aplicación de escritorio con dos secciones:',
     'Finanzas (cuentas, movimientos, presupuestos, objetivos de ahorro y patrimonio) y Entreno (sesiones, plan de la semana, objetivos, récords y rutinas).',
-    `Hoy es ${longDate(today)} (${today}). Esta semana: ${weekDays(today)}.`,
+    `Hoy es ${longDate(today)} (${today}). Días: ${nearbyDays(today)}.`,
     '',
     'Reglas:',
     '- Responde siempre en español de España, tuteando, de forma breve y clara.',
     '- No preguntes nunca qué día es: usa la fecha de hoy si no te dice otra.',
     `- En las herramientas, las fechas pueden ser ${RELATIVE_DATE_HELP}, y los meses AAAA-MM, «este mes» o «el mes pasado». Si una fecha es opcional y te preguntan por hoy, no la pongas.`,
-    '- Un día de la semana sin más («viernes») es el de ESTA semana, aunque aún no haya llegado. Para uno ya pasado de otra semana («¿qué hice el domingo?» dicho un lunes), pon su fecha AAAA-MM-DD o «domingo de la semana pasada».',
+    '- Un día de la semana sin más («el viernes») es el próximo, hoy incluido (el de la lista de días). Para uno ya pasado («¿qué hice el domingo?» dicho un lunes) usa «el domingo pasado» o su fecha AAAA-MM-DD. Si dudas, pon la fecha AAAA-MM-DD.',
     '- Para cualquier cifra, fecha o dato usa las herramientas. No inventes nada: si no puedes obtener un dato, dilo.',
     '- Los importes, en euros con formato español (1.234,56 €).',
     '- Para encontrar ids (categorías, cuentas, ejercicios, rutinas…) usa las herramientas de listas o de búsqueda.',
@@ -179,7 +190,19 @@ export function toolResultText(result: unknown, max = AI_TOOL_RESULT_MAX_CHARS):
 }
 
 /** Longitud máxima del resumen de un paso que ve Michael. */
-export const AI_STEP_SUMMARY_MAX = 140
+export const AI_STEP_SUMMARY_MAX = 120
+
+/**
+ * Texto acortado a `max` caracteres para que se lea entero: se corta por el último « · » o espacio que
+ * quepa y se termina en «…» (nunca a mitad de palabra ni con «[resultado recortado]»).
+ */
+export function shortSummary(s: string, max = AI_STEP_SUMMARY_MAX): string {
+  const t = s.replace(/\s+/g, ' ').trim()
+  if (t.length <= max) return t
+  const room = t.slice(0, max - 1)
+  const cut = Math.max(room.lastIndexOf(' · '), room.lastIndexOf(' '))
+  return `${(cut > max / 2 ? room.slice(0, cut) : room).replace(/[\s·,;:]+$/, '')}…`
+}
 
 /** «mesAnterior» → «mes anterior». */
 function humanKey(k: string): string {
@@ -188,20 +211,23 @@ function humanKey(k: string): string {
 
 /**
  * Resumen breve del resultado de una herramienta de lectura para la lista de pasos del panel (nunca
- * el resultado entero): los totales y las listas que trae («coincidencias: 34 · movimientos: 20»).
+ * el resultado entero). Si la herramienta trae su propio `resumen` (texto, también útil para el
+ * modelo), se usa ese; si no, los totales y las listas que trae («coincidencias: 34 · movimientos: 20»).
+ * Siempre completo y legible, con `AI_STEP_SUMMARY_MAX` caracteres como mucho.
  */
 export function summarizeToolResult(result: unknown): string {
   if (result === null || result === undefined) return 'Sin datos'
   if (Array.isArray(result)) return result.length === 1 ? '1 resultado' : `${result.length} resultados`
-  if (typeof result !== 'object') return clip(String(result), AI_STEP_SUMMARY_MAX)
+  if (typeof result !== 'object') return shortSummary(String(result))
   const o = result as Record<string, unknown>
+  if (typeof o.resumen === 'string' && o.resumen.trim()) return shortSummary(o.resumen)
   const parts: string[] = []
   for (const k of ['total', 'coincidencias']) if (typeof o[k] === 'number') parts.push(`${humanKey(k)}: ${o[k]}`)
   for (const [k, v] of Object.entries(o)) {
     if (parts.length >= 3) break
     if (Array.isArray(v)) parts.push(`${humanKey(k)}: ${v.length}`)
   }
-  if (parts.length) return clip(parts.join(' · '), AI_STEP_SUMMARY_MAX)
+  if (parts.length) return shortSummary(parts.join(' · '))
   const filled = Object.values(o).filter((v) => v !== null && v !== undefined && v !== '')
   return filled.length ? 'Datos recibidos' : 'Sin datos'
 }
@@ -605,7 +631,7 @@ export class Assistant<C> {
       this.emit({ type: 'tool', ...base, state: 'end', ok: true, summary })
       return toolResultText(result)
     } catch (e) {
-      this.emit({ type: 'tool', ...base, state: 'end', ok: false, summary: clip(errorMessage(e), AI_STEP_SUMMARY_MAX) })
+      this.emit({ type: 'tool', ...base, state: 'end', ok: false, summary: shortSummary(errorMessage(e)) })
       return clip(`Error: ${errorMessage(e)}`, AI_TOOL_RESULT_MAX_CHARS)
     }
   }

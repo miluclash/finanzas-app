@@ -12,7 +12,7 @@
 //
 // Uso:
 //   npm run build
-//   FINANZAS_DATA_DIR=<carpeta de datos de prueba> npm run ai:bateria [-- --solo 1,5,11] [--espera 300] [--modelo qwen3:8b]
+//   FINANZAS_DATA_DIR=<carpeta de datos de prueba> npm run ai:bateria [-- --solo 1,5,11] [--espera 300] [--modelo qwen3.5:9b]
 // `--modelo` cambia el modelo en los ajustes de esa base de prueba (para comparar modelos).
 // El informe (Markdown y JSON) se guarda en <FINANZAS_DATA_DIR>/ai-bateria/ y se resume por pantalla.
 import { _electron as electron } from 'playwright-core'
@@ -55,7 +55,9 @@ const PREGUNTAS = [
   // Mixtas
   { modulo: 'Mixta', texto: '¿Cuánto me gasto al mes en el gimnasio y cuántas veces voy?', espera: [F_GASTO, [...E_SEMANA, 'core_metrica_calcular']] },
   { modulo: 'Mixta', texto: 'Hazme un gráfico de mis gastos por mes de este año', espera: [['core_grafico_crear']], accion: true },
-  { modulo: 'Mixta', texto: '¿Cómo voy esta semana con el dinero y con el entreno?', espera: [['finanzas_resumen_mes', 'finanzas_alertas', 'finanzas_presupuestos', 'core_metrica_calcular'], E_SEMANA] }
+  { modulo: 'Mixta', texto: '¿Cómo voy esta semana con el dinero y con el entreno?', espera: [['finanzas_resumen_mes', 'finanzas_alertas', 'finanzas_presupuestos', 'core_metrica_calcular'], E_SEMANA] },
+  // Al final para no cambiar los números de --solo de las anteriores
+  { modulo: 'Entreno', texto: '¿Qué entreno me toca mañana?', espera: [['entreno_dia', 'entreno_proxima_sesion', 'entreno_semana']] }
 ]
 
 // ---------------------------------------------------------------------------------------------------

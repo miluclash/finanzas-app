@@ -49,7 +49,7 @@ export function ollamaKeepAlive(v: AiKeepAlive): string | number {
 const FIRST_CHUNK_TIMEOUT_MS = 300_000
 const CHUNK_TIMEOUT_MS = 120_000
 const LIST_TIMEOUT_MS = 4_000
-/** 12 288 tokens: con qwen3:8b cabe casi entero en 8 GB de VRAM (lo que no cabe, Ollama lo pasa a la RAM). */
+/** 12 288 tokens: con un modelo de 8-9 B (el de por defecto, qwen3.5:9b) cabe casi entero en 8 GB de VRAM (lo que no cabe, Ollama lo pasa a la RAM). */
 export const OLLAMA_NUM_CTX = 12_288
 
 type Reason = 'timeout' | 'aborted' | null
@@ -155,7 +155,7 @@ export class OllamaProvider implements LlmProvider {
     if (model && (status === 404 || /not found/i.test(text)) && /model/i.test(text))
       return new LlmError('model_missing', `Falta el modelo «${model}». Descárgalo con «ollama pull ${model}» y vuelve a intentarlo.`)
     if (model && /does not support tools/i.test(text))
-      return new LlmError('bad_response', `El modelo «${model}» no sabe usar herramientas. Elige otro en Ajustes → Asistente (por ejemplo, qwen3:8b).`)
+      return new LlmError('bad_response', `El modelo «${model}» no sabe usar herramientas. Elige otro en Ajustes → Asistente (por ejemplo, ${DEFAULT_AI_SETTINGS.model}).`)
     return new LlmError('bad_response', `Ollama ha respondido con un error (${status})${text ? `: ${shortText(text)}` : ''}.`)
   }
 

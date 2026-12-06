@@ -111,7 +111,7 @@ Un modelo de IA que funciona en tu equipo con [Ollama](https://ollama.com). La a
 **Cómo ponerlo en marcha:**
 
 1. Instala Ollama para Windows desde [ollama.com](https://ollama.com).
-2. Descarga el modelo por defecto con `ollama pull qwen3:8b`. Necesita unos 6 GB y va bien con una GPU de 8 GB.
+2. Descarga el modelo por defecto con `ollama pull qwen3.5:9b`. Necesita unos 7 GB y va bien con una GPU de 8 GB.
 3. En *Ajustes y datos → Asistente* comprueba la dirección (por defecto `http://localhost:11434`). Allí también eliges:
    - el modelo;
    - si quieres que razone antes de responder;

@@ -11,7 +11,7 @@
 // importaciones.
 import { z } from 'zod'
 import type { AiChange, AiFieldDiff } from '@shared/core/ai-types'
-import { formatDate } from '@shared/dates'
+import { addDays, formatDate } from '@shared/dates'
 import { RECORD_NAMES } from '@shared/modules/entreno/metrics'
 import { mondayOf } from '@shared/modules/entreno/plan'
 import {
@@ -95,6 +95,64 @@ const exercise = (db: Db, q: string | number): Exercise => resolveByName(exercis
 const routine = (db: Db, q: string | number): Routine => resolveByName(routines.listRoutines(db), q, (r) => r.id, (r) => r.name, 'el tipo de entreno')
 const group = (db: Db, q: string | number): MuscleGroup => resolveByName(catalog.listMuscleGroups(db), q, (g) => g.id, (g) => g.name, 'el grupo muscular')
 const event = (db: Db, q: string | number): TrainingEvent => resolveByName(blocks.listEvents(db), q, (e) => e.id, (e) => e.name, 'el evento')
+
+/** Estado de un día para el asistente (sin contradicciones entre lo previsto y lo hecho). */
+export type DayState = 'planificada' | 'hecha' | 'parcial' | 'hecho otro entreno' | 'sin hacer' | 'entreno no previsto' | 'descanso' | 'sin plan'
+
+/**
+ * - Con algo previsto: «hecha» si todo está hecho; «parcial» si parte; si nada, «hecho otro entreno» cuando
+ *   ese día se entrenó otra cosa, «sin hacer» si el día ya pasó y «planificada» si no.
+ * - Sin nada previsto: «entreno no previsto» si se entrenó, «sin plan» si la semana no tiene plan y
+ *   «descanso» si lo tiene.
+ */
+export function dayState(previstas: ReadonlyArray<{ hecha: boolean }>, hechas: number, sinPlan: boolean, pasado: boolean): DayState {
+  if (previstas.length) {
+    const hechasPrev = previstas.filter((p) => p.hecha).length
+    if (hechasPrev === previstas.length) return 'hecha'
+    if (hechasPrev > 0) return 'parcial'
+    if (hechas > 0) return 'hecho otro entreno'
+    return pasado ? 'sin hacer' : 'planificada'
+  }
+  if (hechas > 0) return 'entreno no previsto'
+  return sinPlan ? 'sin plan' : 'descanso'
+}
+
+const lista = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} y ${xs.at(-1)}`)
+
+/** «Lunes 07/12/2026 (mañana): toca Fuerza A (18:00).» */
+function dayText(
+  date: string,
+  cuando: string | null,
+  estado: DayState,
+  previstas: ReadonlyArray<{ rutina: string; hora: string | null; hecha: boolean }>,
+  hechas: ReadonlyArray<{ titulo: string | null; tipo: string }>,
+  proxima: { fecha: string; dia: string; rutina: string } | null
+): string {
+  const dia = WEEKDAYS[dayOfWeek(date)]
+  const cab = `${dia[0].toUpperCase()}${dia.slice(1)} ${formatDate(date)}${cuando ? ` (${cuando})` : ''}`
+  const prev = (xs: typeof previstas) => lista(xs.map((p) => `${p.rutina}${p.hora ? ` (${p.hora})` : ''}`))
+  const hecho = lista(hechas.map((h) => h.titulo ?? h.tipo))
+  const pend = previstas.filter((p) => !p.hecha)
+  const sig = proxima ? ` Próxima: ${proxima.rutina}, ${proxima.dia} ${formatDate(proxima.fecha)}.` : ''
+  switch (estado) {
+    case 'planificada':
+      return `${cab}: toca ${prev(previstas)}.`
+    case 'hecha':
+      return `${cab}: hecho ${prev(previstas)}.${sig}`
+    case 'parcial':
+      return `${cab}: hecho ${prev(previstas.filter((p) => p.hecha))}; falta ${prev(pend)}.`
+    case 'hecho otro entreno':
+      return `${cab}: tocaba ${prev(pend)}, aún sin hacer; se hizo ${hecho}.`
+    case 'sin hacer':
+      return `${cab}: tocaba ${prev(pend)} y no se hizo.`
+    case 'entreno no previsto':
+      return `${cab}: no había nada previsto; se hizo ${hecho}.${sig}`
+    case 'descanso':
+      return `${cab}: descanso.${sig}`
+    case 'sin plan':
+      return `${cab}: no hay plan de entreno para esa semana.${sig}`
+  }
+}
 
 /** 1 = lunes … 7 = domingo. */
 const dayOfWeek = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay() || 7
@@ -275,13 +333,15 @@ const readTools: AiToolDef[] = [
     name: 'entreno_dia',
     label: 'Mirando el entreno del día',
     description:
-      'Responde a «¿qué entreno me toca hoy?» o «¿qué hice el martes?»: un día (sin fecha, hoy) con lo previsto (tipo de entreno, hora y ejercicios), si ya está hecho, las sesiones hechas ese día y, si ese día no queda nada por hacer, la próxima sesión.',
+      'Responde a «¿qué entreno me toca hoy?», «¿y mañana?» o «¿qué hice el martes?»: un día (sin fecha, hoy) con su estado (planificada, hecha, parcial, hecho otro entreno, sin hacer, entreno no previsto, descanso o sin plan), lo previsto (tipo de entreno, hora y ejercicios, y si está hecho), las sesiones hechas ese día, un resumen y, si ese día no queda nada por hacer, la próxima sesión.',
     parameters: params({ fecha: dateParam('Opcional: por defecto, hoy.') }),
     args: DateArgs,
     run: (ctx, a) => {
       const date = a.fecha ?? ctx.today()
+      const today = ctx.today()
       const svc = metricsServiceFor(ctx)
-      const day = svc.week(date).days.find((d) => d.date === date)
+      const week = svc.week(date)
+      const day = week.days.find((d) => d.date === date)
       const previstas = (day?.slots ?? []).map((s) => ({
         rutina: s.routineName,
         tipo: s.kind ? KIND_LABEL[s.kind] : null,
@@ -292,15 +352,19 @@ const readTools: AiToolDef[] = [
       const hechas = (day?.workouts ?? []).map((x) => ({ id: x.id, titulo: x.title ?? null, tipo: KIND_LABEL[x.kind], hora: x.startTime.slice(11, 16) }))
       const pendiente = previstas.some((p) => !p.hecha)
       const n = pendiente ? null : svc.next(date)
+      const estado = dayState(previstas, hechas.length, week.source === 'ninguno', date < today)
+      const cuando = date === today ? 'hoy' : date === addDays(today, 1) ? 'mañana' : date === addDays(today, -1) ? 'ayer' : null
+      const proxima = n ? { fecha: n.date, dia: WEEKDAYS[dayOfWeek(n.date)], rutina: n.routineName, hora: n.time } : null
       return {
         fecha: date,
         dia: WEEKDAYS[dayOfWeek(date)],
-        esHoy: date === ctx.today(),
-        estado: day?.status ?? null,
+        ...(cuando ? { cuando } : {}),
+        esHoy: date === today,
+        estado,
+        resumen: dayText(date, cuando, estado, previstas, hechas, proxima),
         previstas,
         hechas,
-        ...(!previstas.length && !hechas.length ? { nota: 'No hay nada previsto ese día: descanso.' } : {}),
-        ...(n ? { proxima: { fecha: n.date, dia: WEEKDAYS[dayOfWeek(n.date)], rutina: n.routineName, hora: n.time } } : {})
+        ...(proxima ? { proxima } : {})
       }
     }
   }),

@@ -28,7 +28,7 @@ export const AI_LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]'] as cons
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   enabled: true,
   baseUrl: 'http://localhost:11434',
-  model: 'qwen3:8b',
+  model: 'qwen3.5:9b',
   think: false,
   keepAlive: '10m'
 }

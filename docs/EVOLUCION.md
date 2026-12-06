@@ -166,7 +166,7 @@ Añadir un módulo nuevo = crear su carpeta y registrarlo. El núcleo no conoce 
 ### 3.9 Cómo quedó tras F7 (decisiones de implementación)
 
 - **Decisiones de Michael (06/12/2026)**:
-  - El modelo por defecto sigue siendo `qwen3:8b`.
+  - El modelo por defecto pasa a `qwen3.5:9b` (Michael lo probó y va mucho mejor que `gemma4:e2b`; `qwen3:8b` era el de F6).
   - La 1.0.0 se prepara solo cuando la pida.
   - Las alertas en el móvil van en una fase propia (§10).
   - El README es una guía completa sin capturas.
@@ -195,7 +195,7 @@ Añadir un módulo nuevo = crear su carpeta y registrarlo. El núcleo no conoce 
   - Tope de 1000 km en la distancia manual y de rutina.
 - **Asistente**:
   - **Pasos visibles**: `/api/ps` antes de cada respuesta sirve para avisar del arranque en frío; se emiten `thinking` y los pasos con su resumen. `keep_alive` está en `core_settings` (`ai.keepAlive`).
-  - **Fechas**: `resolveDateArgs` (`src/main/core/ai/fechas.ts`) traduce «hoy», «mañana», días de la semana (los de la semana en curso), DD/MM/AAAA… antes de validar cualquier herramienta. El prompt prohíbe pedir la fecha.
+  - **Fechas**: `resolveDateArgs` (`src/main/core/ai/fechas.ts`) traduce «hoy», «mañana», días de la semana (el próximo, hoy incluido; «el lunes pasado» para el anterior), DD/MM/AAAA… antes de validar cualquier herramienta. El prompt prohíbe pedir la fecha y lista los días de ayer a dentro de seis con su fecha. `entreno_dia` da estados claros (planificada, hecha, parcial, hecho otro entreno, sin hacer, entreno no previsto, descanso, sin plan).
   - **Herramienta nueva `entreno_dia`**: solo lectura.
   - **Filtro por módulo** (`toolFilter.ts`): por raíces de palabras y por las herramientas de los turnos anteriores; las `core_*` van siempre. Si el modelo pide una herramienta que no se envió, se ejecuta y desde ese paso se envían todas. Si el primer paso con alcance reducido acaba sin herramientas, se repite con todas.
   - **Contexto** (`contextBudget.ts`): presupuesto de `num_ctx` menos sistema, herramientas y reserva, con tokens estimados (3 caracteres/token, calibrado con `prompt_eval_count` dentro de límites).
@@ -321,7 +321,7 @@ Las métricas son funciones puras en `src/shared/modules/entreno/` con tests, y 
 
 - Proveedor: Ollama en `http://localhost:11434`, llamado solo desde el proceso principal.
 - Interfaz `LlmProvider` intercambiable (chat, herramientas, streaming). Hoy solo existe `OllamaProvider`. Un futuro proveedor que haga de puente con Claude sería otro `LlmProvider`, sin tocar el resto.
-- Modelo configurable en Ajustes. Por defecto `qwen3:8b`, que usa bien las herramientas y cabe entero en la GPU del equipo de Michael (32 GB de RAM, RTX 5060 Laptop de 8 GB).
+- Modelo configurable en Ajustes. Por defecto `qwen3.5:9b` desde F7 (antes `qwen3:8b`), que usa bien las herramientas y cabe entero en la GPU del equipo de Michael (32 GB de RAM, RTX 5060 Laptop de 8 GB).
 - Herramientas de lectura: las métricas registradas por cada módulo y resúmenes (mes de finanzas, semana de entreno, progreso de objetivos).
 - Herramientas que proponen cambios (crear objetivo, ajustar una rutina, crear un gráfico): la IA **propone**, la interfaz lo muestra, Michael confirma y entonces se escribe a través de la cola.
 - Sugerencias: revisión semanal de entreno (estancamientos, grupos musculares por debajo de lo previsto, adherencia, ritmo hacia HYROX) y avisos de finanzas que ya calcula la app.

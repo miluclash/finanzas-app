@@ -5,7 +5,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createAppHandlers } from '../../../src/main/app'
 import type { Assistant } from '../../../src/main/core/ai/assistant'
-import { toolResultText } from '../../../src/main/core/ai/assistant'
+import { summarizeToolResult, toolResultText } from '../../../src/main/core/ai/assistant'
+import { dayState } from '../../../src/main/modules/entreno/aiTools'
 import { CORE_AI_TOOLS } from '../../../src/main/core/ai/coreTools'
 import type { CoreContext } from '../../../src/main/core/context'
 import { AppState } from '../../../src/main/modules/finanzas/state'
@@ -108,7 +109,7 @@ describe('core:ai.* con la app entera', () => {
     expect((await h['core:ai.status']()).state).toBe('ready')
     provider.models = []
     expect((await h['core:ai.status']()).state).toBe('model_missing')
-    expect(h['core:ai.settings.get']().model).toBe('qwen3:8b')
+    expect(h['core:ai.settings.get']().model).toBe('qwen3.5:9b')
     await expect(h['core:ai.settings.save']({ baseUrl: 'http://ejemplo.invalid:11434' })).rejects.toThrow(/este equipo/)
     expect((await h['core:ai.settings.save']({ enabled: false })).enabled).toBe(false)
     expect((await h['core:ai.status']()).state).toBe('disabled')
@@ -528,21 +529,67 @@ describe('F7: fechas relativas y «¿qué entreno toca hoy?» con la app entera'
     expect(leer('entreno_dia')).toMatchObject({
       fecha: HOY,
       dia: 'miércoles',
+      cuando: 'hoy',
       esHoy: true,
+      estado: 'descanso',
+      resumen: 'Miércoles 25/11/2026 (hoy): descanso. Próxima: Torso A, jueves 26/11/2026.',
       previstas: [],
       hechas: [],
-      nota: 'No hay nada previsto ese día: descanso.',
       proxima: { fecha: '2026-11-26', dia: 'jueves', rutina: 'Torso A', hora: '18:00' }
     })
     expect(leer('entreno_dia', { fecha: '2026-11-26' })).toMatchObject({
+      fecha: '2026-11-26',
       dia: 'jueves',
+      cuando: 'mañana',
       esHoy: false,
+      estado: 'planificada',
+      resumen: 'Jueves 26/11/2026 (mañana): toca Torso A (18:00).',
       previstas: [{ rutina: 'Torso A', hora: '18:00', hecha: false, ejercicios: [{ ejercicio: 'Press banca ficticio', series: 3, reps: '6-8' }] }]
     })
     expect(leer('entreno_dia', { fecha: '2026-11-26' })).not.toHaveProperty('proxima')
   })
 
-  it('el modelo puede decir «jueves» o «hoy»: la herramienta recibe la fecha de la semana en curso', async () => {
+  it('entreno_dia: estados sin contradicciones (hecho otro entreno, parcial, hecha, sin hacer, entreno no previsto, sin plan)', async () => {
+    const m = await montar()
+    const press = await m.h['entreno:exercises.save']({ title: 'Press banca ficticio' })
+    const torso = await m.h['entreno:routines.save']({ name: 'Fuerza A', kind: 'GYM', items: [{ exerciseId: press.id, targetSets: 3, repsMin: 6, repsMax: 8 }] })
+    const pierna = await m.h['entreno:routines.save']({ name: 'Pierna', kind: 'GYM' })
+    // Semana del 23 al 29/11 (hoy miércoles 25): lunes Fuerza A; martes Fuerza A y Pierna; jueves Fuerza A; sábado Pierna.
+    await m.h['entreno:weekPlan.save']('2026-11-23', [
+      { date: '2026-11-23', routineId: torso.id, time: '18:00' },
+      { date: '2026-11-24', routineId: torso.id, time: '07:00' },
+      { date: '2026-11-24', routineId: pierna.id, time: '19:00' },
+      { date: '2026-11-26', routineId: torso.id, time: '18:00' },
+      { date: '2026-11-28', routineId: pierna.id, time: null }
+    ])
+    const sesion = (title: string, startTime: string, kind: 'GYM' | 'HYROX' | 'RUN', routineId: number | null = null) =>
+      m.h['entreno:workouts.saveManual']({ title, startTime, kind, routineId, exercises: [{ exerciseId: press.id, sets: [{ reps: 5 }] }] })
+    await sesion('HYROX ficticio', '2026-11-23T08:00', 'HYROX') // lunes: lo previsto sigue pendiente
+    await sesion('Fuerza martes', '2026-11-24T07:05', 'GYM', torso.id) // martes: una de dos
+    await sesion('Rodaje ficticio', '2026-11-25T07:00', 'RUN') // miércoles (hoy): nada previsto
+    const lunes = m.leer('entreno_dia', { fecha: '2026-11-23' }) as Record<string, unknown>
+    expect(lunes).toMatchObject({ fecha: '2026-11-23', dia: 'lunes', estado: 'hecho otro entreno', previstas: [{ rutina: 'Fuerza A', hecha: false }], hechas: [{ titulo: 'HYROX ficticio' }] })
+    expect(lunes.resumen).toBe('Lunes 23/11/2026: tocaba Fuerza A (18:00), aún sin hacer; se hizo HYROX ficticio.')
+    expect(m.leer('entreno_dia', { fecha: '2026-11-24' })).toMatchObject({ fecha: '2026-11-24', cuando: 'ayer', estado: 'parcial', resumen: 'Martes 24/11/2026 (ayer): hecho Fuerza A (07:00); falta Pierna (19:00).' })
+    expect(m.leer('entreno_dia')).toMatchObject({ estado: 'entreno no previsto', resumen: expect.stringContaining('no había nada previsto; se hizo Rodaje ficticio') })
+    expect(m.leer('entreno_dia', { fecha: '2026-11-26' })).toMatchObject({ fecha: '2026-11-26', estado: 'planificada' })
+    expect(m.leer('entreno_dia', { fecha: '2026-11-20' })).toMatchObject({ estado: 'sin plan', resumen: 'Viernes 20/11/2026: no hay plan de entreno para esa semana. Próxima: Fuerza A, lunes 23/11/2026.' })
+    expect(summarizeToolResult(lunes)).toBe(lunes.resumen)
+  })
+
+  it('entreno_dia: dayState cubre todos los estados', () => {
+    const p = (...h: boolean[]) => h.map((hecha) => ({ hecha }))
+    expect(dayState(p(true, true), 2, false, true)).toBe('hecha')
+    expect(dayState(p(true, false), 1, false, true)).toBe('parcial')
+    expect(dayState(p(false), 1, false, false)).toBe('hecho otro entreno')
+    expect(dayState(p(false), 0, false, true)).toBe('sin hacer')
+    expect(dayState(p(false), 0, false, false)).toBe('planificada')
+    expect(dayState([], 1, false, true)).toBe('entreno no previsto')
+    expect(dayState([], 0, false, false)).toBe('descanso')
+    expect(dayState([], 0, true, false)).toBe('sin plan')
+  })
+
+  it('el modelo puede decir «jueves» o «hoy»: la herramienta recibe la fecha (el próximo jueves, hoy incluido)', async () => {
     const { h, setScript, assistant } = await conPlan()
     setScript((_r, n) => (n === 0 ? calls(['entreno_dia', { fecha: 'jueves' }]) : text('El jueves te toca Torso A.')))
     const r = await h['core:ai.send']({ threadId: null, text: '¿Qué entreno me toca el jueves?' })

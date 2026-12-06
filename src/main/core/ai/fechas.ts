@@ -6,10 +6,15 @@
 //
 // Reglas (sin distinguir mayúsculas ni tildes, con o sin «el» delante):
 // - «hoy», «mañana», «pasado mañana», «ayer», «anteayer» / «antes de ayer».
-// - Un día de la semana («lunes»…«domingo») es el de la SEMANA EN CURSO, de lunes a domingo, aunque ya
-//   haya pasado o aún no haya llegado: un miércoles, «lunes» es anteayer y «viernes», pasado mañana.
-//   «<día> de la semana que viene» / «de la próxima semana» suma 7 días y «<día> de la semana pasada»
-//   resta 7. «El próximo viernes» NO se admite: en español es ambiguo (este viernes o el siguiente).
+// - Un día de la semana sin más («lunes», «el viernes») es la PRÓXIMA vez que llega, HOY INCLUIDO: un
+//   domingo 6, «lunes» es el 7 y «domingo» es hoy; un miércoles 25, «lunes» es el 30.
+// - «el próximo viernes» / «el viernes que viene»: la próxima vez DESPUÉS de hoy (un viernes, el de la
+//   semana siguiente; cualquier otro día, como «viernes»).
+// - «el viernes pasado»: la última vez ANTES de hoy (un viernes, el de hace 7 días).
+// - Con la semana dicha, cuenta la semana del calendario (de lunes a domingo): «<día> de esta semana»
+//   es ese día de la semana en curso; «<día> de la semana que viene» / «de la próxima semana», ese día
+//   de la semana en curso + 7 días; «<día> de la semana pasada», ese día de la semana en curso − 7 días.
+//   (Un domingo 6, «el lunes de la semana pasada» es el 23, no el 30: el 30 es «el lunes pasado».)
 // - También DD/MM/AAAA, que se pasa a AAAA-MM-DD.
 // - Campos de semana (`semana`): cualquiera de lo anterior, «esta semana», «la semana que viene» o «la
 //   semana pasada», y se devuelve el LUNES de esa semana.
@@ -30,7 +35,7 @@ export const MONTH_ARG_KEYS: ReadonlySet<string> = new Set(['mes'])
 export const DATETIME_ARG_KEYS: ReadonlySet<string> = new Set(['inicio', 'fin'])
 
 /** Texto de ayuda para el modelo (prompt de sistema y descripciones). */
-export const RELATIVE_DATE_HELP = 'AAAA-MM-DD, «hoy», «mañana», «ayer» o un día de esta semana («lunes»…«domingo»)'
+export const RELATIVE_DATE_HELP = 'AAAA-MM-DD, «hoy», «mañana», «ayer», un día de la semana («lunes» es el próximo lunes, hoy incluido) o «el lunes pasado»'
 
 const WEEKDAYS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo']
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
@@ -55,11 +60,28 @@ export function mondayOfDate(d: string): string {
   return addDays(d, 1 - dow)
 }
 
+/** «<día> de la semana …»: semana del calendario respecto a la en curso. */
 const WEEK_SHIFT: Array<[RegExp, number]> = [
   [/ de la (semana que viene|proxima semana|semana proxima|semana siguiente)$/, 7],
-  [/ de la semana pasada$/, -7],
+  [/ de la (semana pasada|semana anterior)$/, -7],
   [/ de esta semana$/, 0]
 ]
+const WEEKDAY_RE = '(lunes|martes|miercoles|jueves|viernes|sabado|domingo)'
+const NEXT_RE = new RegExp(`^(?:proximo ${WEEKDAY_RE}|${WEEKDAY_RE} (?:que viene|proximo))$`)
+const LAST_RE = new RegExp(`^${WEEKDAY_RE} pasado$`)
+
+/** 0 = lunes … 6 = domingo. */
+function weekdayIndex(d: string): number {
+  return (new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7
+}
+
+/** Día de la semana `idx` relativo a hoy: `mode` próximo (hoy incluido), próximo después de hoy o último antes de hoy. */
+export function weekdayFrom(today: string, idx: number, mode: 'next' | 'after' | 'before'): string {
+  const diff = (idx - weekdayIndex(today) + 7) % 7
+  if (mode === 'next') return addDays(today, diff)
+  if (mode === 'after') return addDays(today, diff || 7)
+  return addDays(today, -((7 - diff) % 7 || 7))
+}
 
 /** «hoy», «mañana», «lunes»… → AAAA-MM-DD; `null` si no es una fecha que se entienda. */
 export function resolveRelativeDate(value: string, today: string): string | null {
@@ -82,18 +104,17 @@ export function resolveRelativeDate(value: string, today: string): string | null
     case 'antier':
       return addDays(today, -2)
   }
-  let shift = 0
-  let day = t
-  for (const [re, n] of WEEK_SHIFT) {
-    if (re.test(day)) {
-      shift = n
-      day = day.replace(re, '')
-      break
-    }
+  for (const [re, shift] of WEEK_SHIFT) {
+    if (!re.test(t)) continue
+    const idx = WEEKDAYS.indexOf(clean(t.replace(re, '')))
+    return idx < 0 ? null : addDays(mondayOfDate(today), idx + shift)
   }
-  const idx = WEEKDAYS.indexOf(day)
-  if (idx < 0) return null
-  return addDays(mondayOfDate(today), idx + shift)
+  const next = NEXT_RE.exec(t)
+  if (next) return weekdayFrom(today, WEEKDAYS.indexOf(next[1] ?? next[2]), 'after')
+  const last = LAST_RE.exec(t)
+  if (last) return weekdayFrom(today, WEEKDAYS.indexOf(last[1]), 'before')
+  const idx = WEEKDAYS.indexOf(t)
+  return idx < 0 ? null : weekdayFrom(today, idx, 'next')
 }
 
 /** Lunes de la semana que se pide («esta semana», «la semana que viene», «hoy», una fecha…). */

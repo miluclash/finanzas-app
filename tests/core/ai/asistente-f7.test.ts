@@ -3,7 +3,7 @@
 // carga, razonamiento y pasos con resumen, `keepAlive` de los ajustes, límite de contexto y su
 // calibración, y el prompt que prohíbe pedir la fecha.
 import { describe, expect, it } from 'vitest'
-import { Assistant, recentToolNames, summarizeToolResult, systemPrompt, weekDays } from '../../../src/main/core/ai/assistant'
+import { AI_STEP_SUMMARY_MAX, Assistant, nearbyDays, recentToolNames, shortSummary, summarizeToolResult, systemPrompt } from '../../../src/main/core/ai/assistant'
 import { messagesChars, toolsChars } from '../../../src/main/core/ai/contextBudget'
 import { UserError } from '../../../src/main/core/errors'
 import type { AiActionToolDef, AiEvent, AiMessage, AiToolDef, LlmChunk } from '../../../src/shared/core/ai-types'
@@ -153,15 +153,29 @@ describe('asistente F7: fechas relativas y prompt', () => {
     expect(s.store.messages.find((m) => m.toolCalls)?.toolCalls?.[0].arguments).toEqual({ fecha: 'viernes' })
   })
 
-  it('el prompt prohíbe preguntar la fecha, explica las fechas relativas y trae los días de esta semana', () => {
+  it('el prompt prohíbe preguntar la fecha, explica las fechas relativas y trae los días cercanos', () => {
     const p = systemPrompt('2026-11-25')
     expect(p).toMatch(/No preguntes nunca qué día es: usa la fecha de hoy si no te dice otra/)
     expect(p).toMatch(/«hoy», «mañana», «ayer»/)
     expect(p).toContain('miércoles, 25 de noviembre de 2026')
-    expect(p).toContain(weekDays('2026-11-25'))
-    expect(weekDays('2026-11-25')).toBe(
-      'lunes 2026-11-23, martes 2026-11-24, miércoles 2026-11-25, jueves 2026-11-26, viernes 2026-11-27, sábado 2026-11-28, domingo 2026-11-29'
+    expect(p).toContain(nearbyDays('2026-11-25'))
+    expect(p).toMatch(/es el próximo, hoy incluido/)
+    expect(p).toMatch(/«el domingo pasado»/)
+    expect(p).not.toMatch(/ESTA semana/)
+    expect(nearbyDays('2026-12-06')).toBe(
+      'ayer sábado 2026-12-05, hoy domingo 2026-12-06, mañana lunes 2026-12-07, martes 2026-12-08, miércoles 2026-12-09, jueves 2026-12-10, viernes 2026-12-11, sábado 2026-12-12'
     )
+  })
+
+  it('el resumen de un paso se lee entero: como mucho 120 caracteres, sin cortar palabras', () => {
+    expect(AI_STEP_SUMMARY_MAX).toBe(120)
+    expect(summarizeToolResult({ fecha: '2026-12-07', previstas: [], hechas: [] })).toBe('previstas: 0 · hechas: 0')
+    expect(summarizeToolResult({ resumen: 'Lunes 07/12/2026 (mañana): toca Fuerza A (18:00).', previstas: [{}] })).toBe('Lunes 07/12/2026 (mañana): toca Fuerza A (18:00).')
+    const largo = shortSummary('palabra '.repeat(40))
+    expect(largo.length).toBeLessThanOrEqual(120)
+    expect(largo).toMatch(/palabra…$/)
+    expect(largo).not.toMatch(/recortado/)
+    expect(summarizeToolResult('x'.repeat(300)).length).toBeLessThanOrEqual(120)
   })
 })
 
@@ -183,7 +197,7 @@ describe('asistente F7: eventos de progreso', () => {
   })
 
   it('con el modelo cargado, coldStart es false; si el proveedor no lo sabe, no se manda', async () => {
-    const cargado = setup(undefined, { loaded: ['qwen3:8b'] })
+    const cargado = setup(undefined, { loaded: ['qwen3.5:9b'] })
     await cargado.ask('hola')
     expect(cargado.log.events.find((e) => e.type === 'loading')).toMatchObject({ state: 'start', coldStart: false })
     const nose = setup(undefined, { loaded: null })
