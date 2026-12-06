@@ -4,6 +4,7 @@
 // calibración, y el prompt que prohíbe pedir la fecha.
 import { describe, expect, it } from 'vitest'
 import { Assistant, recentToolNames, summarizeToolResult, systemPrompt, weekDays } from '../../../src/main/core/ai/assistant'
+import { messagesChars, toolsChars } from '../../../src/main/core/ai/contextBudget'
 import { UserError } from '../../../src/main/core/errors'
 import type { AiActionToolDef, AiEvent, AiMessage, AiToolDef, LlmChunk } from '../../../src/shared/core/ai-types'
 import { FakeProvider, MemorySettings, MemoryStore, calls, eventLog, text, type Script } from './fakes'
@@ -68,20 +69,22 @@ const toolEvents = (events: AiEvent[]) => events.filter((e): e is Extract<AiEven
 
 describe('asistente F7: herramientas por módulo', () => {
   it('una pregunta de Finanzas solo lleva las de Finanzas y las del núcleo; una de Entreno, las suyas; una ambigua, todas', async () => {
-    const s = setup()
+    // El primer paso de cada pregunta pide una herramienta (así no hay reintento con todas)
+    const s = setup((req, n) => (req.messages.at(-1)?.role === 'user' ? calls([req.tools![1].name, {}]) : text(`ok ${n}`)))
+    const primera = () => s.provider.requests.filter((r) => r.messages.at(-1)?.role === 'user').at(-1)!
     await s.ask('¿Cuánto he gastado este mes?')
-    expect(names(s.provider.requests[0])).toEqual(['core_metricas', 'finanzas_resumen', 'finanzas_cosa_crear'])
+    expect(names(primera())).toEqual(['core_metricas', 'finanzas_resumen', 'finanzas_cosa_crear'])
     await s.ask('¿Qué entreno me toca hoy?')
-    expect(names(s.provider.requests[1])).toEqual(['core_metricas', 'entreno_dia', 'entreno_falla'])
+    expect(names(primera())).toEqual(['core_metricas', 'entreno_dia', 'entreno_falla'])
     await s.ask('¿Cómo voy con mis objetivos?')
-    expect(names(s.provider.requests[2])).toEqual(TOOLS.map((t) => t.name))
+    expect(names(primera())).toEqual(TOOLS.map((t) => t.name))
   })
 
   it('una pregunta sin pistas sigue el módulo de lo que se usó antes en la conversación', async () => {
-    const s = setup((req, n) => (n === 0 ? calls(['entreno_dia', {}]) : text('Vale.')))
+    const s = setup((req) => (req.messages.at(-1)?.role === 'user' ? calls(['entreno_dia', {}]) : text('Vale.')))
     const r = await s.ask('¿Qué me toca hoy?')
     await s.ask('¿Y mañana?', r.threadId)
-    expect(names(s.provider.requests.at(-1)!)).toEqual(['core_metricas', 'entreno_dia', 'entreno_falla'])
+    expect(names(s.provider.requests.at(-2)!)).toEqual(['core_metricas', 'entreno_dia', 'entreno_falla'])
     expect(recentToolNames(s.store.getThread(r.threadId)!.messages)).toEqual(['entreno_dia'])
   })
 
@@ -92,6 +95,41 @@ describe('asistente F7: herramientas por módulo', () => {
     expect(s.ctx.seen).toEqual([{ tool: 'entreno_dia', args: { fecha: '2026-11-25' } }])
     expect(names(s.provider.requests[1])).toEqual(TOOLS.map((t) => t.name))
     expect(toolEvents(s.log.events).at(-1)).toMatchObject({ state: 'end', ok: true })
+  })
+
+  it('mala clasificación: si con las de un módulo contesta sin herramientas, repite una vez con todas y el primer texto no se ve', async () => {
+    const s = setup((req, n) => (n === 0 ? text('No tengo ', 'ese dato.') : req.tools?.length === TOOLS.length && n === 1 ? calls(['entreno_dia', {}]) : text('Hoy descansas.')))
+    await s.ask('¿Cuánto gasté hoy?')
+    expect(names(s.provider.requests[0])).toEqual(['core_metricas', 'finanzas_resumen', 'finanzas_cosa_crear'])
+    expect(names(s.provider.requests[1])).toEqual(TOOLS.map((t) => t.name))
+    expect(s.provider.requests).toHaveLength(3)
+    const deltas = s.log.events.filter((e) => e.type === 'delta').map((e) => (e as { text: string }).text)
+    expect(deltas.join('')).toBe('Hoy descansas.')
+    expect(s.store.messages.filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual(['', 'Hoy descansas.'])
+  })
+
+  it('solo se repite una vez, y si con todas tampoco usa herramientas, su respuesta es la que vale', async () => {
+    const s = setup((_req, n) => text(n === 0 ? 'Primero.' : 'Segundo.'), { loaded: [] })
+    await s.ask('¿Cuánto gasté hoy?')
+    expect(s.provider.requests).toHaveLength(2)
+    // El reintento no se anuncia como arranque en frío
+    expect(s.log.events.filter((e) => e.type === 'loading' && e.state === 'start')).toEqual([
+      expect.objectContaining({ coldStart: true }),
+      expect.not.objectContaining({ coldStart: expect.anything() })
+    ])
+    expect(s.log.events.filter((e) => e.type === 'delta').map((e) => (e as { text: string }).text)).toEqual(['Segundo.'])
+    expect(s.store.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'Segundo.' })
+  })
+
+  it('con el módulo bien elegido no se repite: el texto retenido del primer paso se emite una vez, y con todas no se retiene', async () => {
+    const s = setup((_req, n) => (n === 0 ? [{ type: 'delta', text: 'Miro…' }, ...calls(['finanzas_resumen', {}])] : text('Has gastado 3.')))
+    await s.ask('¿Cuánto gasté hoy?')
+    expect(s.provider.requests).toHaveLength(2)
+    expect(s.log.events.filter((e) => e.type === 'delta').map((e) => (e as { text: string }).text)).toEqual(['Miro…', 'Has gastado 3.'])
+    const todas = setup(() => text('Hola', ', ¿qué tal?'))
+    await todas.ask('Hola')
+    expect(todas.provider.requests).toHaveLength(1)
+    expect(todas.log.events.filter((e) => e.type === 'delta')).toHaveLength(2)
   })
 
   it('una herramienta que no existe vuelve como error claro (y no tumba la respuesta)', async () => {
@@ -220,18 +258,19 @@ describe('asistente F7: ajustes y contexto', () => {
   })
 
   it('la estimación se calibra con los tokens que devuelve el modelo (y no con una medida absurda)', async () => {
-    let tokens = 0
-    const s = setup(() => [{ type: 'delta', text: 'ok' }, { type: 'done', promptTokens: tokens }] as LlmChunk[])
+    // El modelo «cuenta» los tokens de lo enviado con la proporción que toque en cada prueba
+    let ratio = 0
+    const s = setup((req) => [{ type: 'delta', text: 'ok' }, { type: 'done', promptTokens: ratio ? Math.round((messagesChars(req.messages) + toolsChars(req.tools)) / ratio) : 1 }] as LlmChunk[])
     expect(s.assistant.estimatedCharsPerToken).toBe(3)
-    tokens = 1
     await s.ask('hola')
     expect(s.assistant.estimatedCharsPerToken).toBe(3)
-    // La segunda petición: se calcula qué proporción da un número razonable de tokens
-    const sent = (req: { messages: Array<{ content: string }> }) => req.messages.reduce((n, m) => n + m.content.length, 0)
-    tokens = Math.round(sent(s.provider.requests[0]) / 4)
+    ratio = 4
     await s.ask('hola')
-    expect(s.assistant.estimatedCharsPerToken).toBeGreaterThan(3)
-    expect(s.assistant.estimatedCharsPerToken).toBeLessThan(6)
+    expect(s.assistant.estimatedCharsPerToken).toBeCloseTo(4, 1)
+    // Por encima del tope (p. ej. con la caché de Ollama) se queda la anterior
+    ratio = 5.5
+    await s.ask('hola')
+    expect(s.assistant.estimatedCharsPerToken).toBeCloseTo(4, 1)
   })
 
   it('recentToolNames: solo los dos turnos anteriores a la última pregunta', () => {

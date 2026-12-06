@@ -552,6 +552,53 @@ describe('F7: fechas relativas y «¿qué entreno toca hoy?» con la app entera'
     expect(toolMsg.content).toContain('Torso A')
   })
 
+  it('entreno_rutina_guardar: metros, descanso y fase por ejercicio; si no vienen se conservan, null los quita, y el diff los enseña', async () => {
+    const { h, proponer } = await montar()
+    const crol = await h['entreno:exercises.save']({ title: 'Crol ficticio' })
+    const nado = await h['entreno:routines.save']({
+      name: 'Natación',
+      kind: 'SWIM',
+      items: [
+        { exerciseId: crol.id, targetSets: 1, targetDistanceKm: 0.2, phase: 'WARMUP' },
+        { exerciseId: crol.id, targetSets: 3, targetDistanceKm: 0.4, targetRestSeconds: 30, phase: 'MAIN' }
+      ]
+    })
+    const r = await proponer('entreno_rutina_guardar', {
+      id: nado.id,
+      ejercicios: [
+        { ejercicio: 'Crol ficticio', series: 1 },
+        { ejercicio: 'Crol ficticio', series: 4 },
+        { ejercicio: 'Crol ficticio', series: 1, metros: 150, descansoSeg: null, fase: 'vuelta a la calma' }
+      ]
+    })
+    const change = r.proposals[0].changes[0]
+    expect((change.payload as { items: unknown[] }).items).toMatchObject([
+      { targetSets: 1, targetDistanceKm: 0.2, targetRestSeconds: null, phase: 'WARMUP' },
+      { targetSets: 4, targetDistanceKm: 0.4, targetRestSeconds: 30, phase: 'MAIN' },
+      { targetSets: 1, targetDistanceKm: 0.15, targetRestSeconds: null, phase: 'COOLDOWN' }
+    ])
+    expect(change.fields).toEqual([
+      {
+        label: 'Ejercicios',
+        before: 'Crol ficticio 1×200 m · calentamiento; Crol ficticio 3×400 m · descanso 30 s · principal',
+        after: 'Crol ficticio 1×200 m · calentamiento; Crol ficticio 4×400 m · descanso 30 s · principal; Crol ficticio 1×150 m · vuelta a la calma'
+      }
+    ])
+    await h['core:ai.proposals.accept']({ proposalId: r.proposals[0].id })
+    const guardada = h['entreno:routines.list']().find((x) => x.id === nado.id)!
+    expect(guardada.items.map((i) => [i.targetSets, i.targetDistanceKm, i.targetRestSeconds, i.phase])).toEqual([
+      [1, 0.2, null, 'WARMUP'],
+      [4, 0.4, 30, 'MAIN'],
+      [1, 0.15, null, 'COOLDOWN']
+    ])
+    // Solo cambiar el descanso también es un cambio (antes el diff solo miraba los nombres)
+    const descanso = await proponer('entreno_rutina_guardar', {
+      id: nado.id,
+      ejercicios: [{ ejercicio: 'Crol ficticio', series: 1 }, { ejercicio: 'Crol ficticio', series: 4, descansoSeg: 45 }, { ejercicio: 'Crol ficticio', series: 1 }]
+    })
+    expect(descanso.proposals[0].changes[0].fields[0].after).toContain('4×400 m · descanso 45 s · principal')
+  })
+
   it('finanzas_movimiento_crear sin fecha propone el movimiento con la fecha de hoy', async () => {
     const { proponer } = await montar()
     const r = await proponer('finanzas_movimiento_crear', { descripcion: 'Café', importe: 1.5, tipo: 'gasto', categoria: 'Entretenimiento', cuenta: 'cuenta corriente' })

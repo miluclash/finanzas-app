@@ -74,6 +74,10 @@ describe('límite de contexto', () => {
     expect(calibrateCharsPerToken(DEFAULT_CHARS_PER_TOKEN, 12_000, undefined)).toBe(DEFAULT_CHARS_PER_TOKEN)
     expect(calibrateCharsPerToken(DEFAULT_CHARS_PER_TOKEN, 12_000, 0)).toBe(DEFAULT_CHARS_PER_TOKEN)
     expect(calibrateCharsPerToken(3.5, 12_000, 100)).toBe(3.5)
+    // Tope prudente de 4,5: 5 caracteres por token ya no se cree
+    expect(CHARS_PER_TOKEN_MAX).toBe(4.5)
+    expect(calibrateCharsPerToken(3, 12_000, 2_400)).toBe(3)
+    expect(calibrateCharsPerToken(3, 12_000, 2_700)).toBeCloseTo(4.44, 2)
     expect(calibrateCharsPerToken(3.5, 12_000, Math.floor(12_000 / CHARS_PER_TOKEN_MAX) - 50)).toBe(3.5)
   })
 })

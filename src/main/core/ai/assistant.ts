@@ -15,7 +15,8 @@
 // F7:
 // - Herramientas por módulo (`toolFilter.ts`): solo se envían las del módulo de la pregunta (y las
 //   `core_*`); en caso de duda, todas. Si el modelo pide una que no se le envió pero existe, se
-//   ejecuta igual y desde ese paso se le envían todas.
+//   ejecuta igual y desde ese paso se le envían todas. Si con las de un módulo el primer paso contesta
+//   sin usar ninguna, se repite una vez con todas (por si la pregunta se clasificó mal).
 // - Límite de contexto (`contextBudget.ts`): el historial se recorta por tokens estimados antes de
 //   cada paso, con la proporción caracteres/token calibrada con la respuesta anterior.
 // - Fechas relativas (`fechas.ts`): «hoy», «mañana», «lunes»… se resuelven antes de validar los
@@ -132,6 +133,7 @@ export function systemPrompt(today: string): string {
     '- Responde siempre en español de España, tuteando, de forma breve y clara.',
     '- No preguntes nunca qué día es: usa la fecha de hoy si no te dice otra.',
     `- En las herramientas, las fechas pueden ser ${RELATIVE_DATE_HELP}, y los meses AAAA-MM, «este mes» o «el mes pasado». Si una fecha es opcional y te preguntan por hoy, no la pongas.`,
+    '- Un día de la semana sin más («viernes») es el de ESTA semana, aunque aún no haya llegado. Para uno ya pasado de otra semana («¿qué hice el domingo?» dicho un lunes), pon su fecha AAAA-MM-DD o «domingo de la semana pasada».',
     '- Para cualquier cifra, fecha o dato usa las herramientas. No inventes nada: si no puedes obtener un dato, dilo.',
     '- Los importes, en euros con formato español (1.234,56 €).',
     '- Para encontrar ids (categorías, cuentas, ejercicios, rutinas…) usa las herramientas de listas o de búsqueda.',
@@ -433,9 +435,15 @@ export class Assistant<C> {
       const noMoreTools = 'Ya no puedes usar más herramientas: responde con lo que tienes.'
       const contextTokens = provider.contextTokens ?? DEFAULT_CONTEXT_TOKENS
       const coldStart = await this.isColdStart(provider, run.settings.model, signal)
+      let retried = false
       for (let step = 0; ; step++) {
         const schemas = this.toolSchemas(state.scope)
         const allowTools = step < AI_MAX_TOOL_STEPS && schemas.length > 0
+        // Primer paso con las herramientas de un solo módulo: si contesta sin usar ninguna, puede que la
+        // pregunta se clasificara mal y se repite con todas. Mientras tanto su texto se retiene (no se
+        // emite) para que Michael no lo vea dos veces; si no hace falta repetir, se emite de golpe.
+        const tentative = step === 0 && !retried && allowTools && schemas.length < this.tools.size
+        let held = ''
         const tools = allowTools ? schemas : undefined
         const tail: LlmMessage[] = allowTools ? [] : [{ role: 'system', content: noMoreTools }]
         const budget = historyBudgetTokens({
@@ -464,14 +472,15 @@ export class Assistant<C> {
           waiting = false
           this.emit({ type: 'loading', runId, threadId, state: 'end' })
         }
-        this.emit({ type: 'loading', runId, threadId, state: 'start', ...(step === 0 && coldStart !== null ? { coldStart } : {}) })
+        this.emit({ type: 'loading', runId, threadId, state: 'start', ...(step === 0 && !retried && coldStart !== null ? { coldStart } : {}) })
         try {
           for await (const chunk of provider.chat(req)) {
             if (signal.aborted) throw new LlmError('aborted', 'Respuesta cancelada.')
             endLoading()
             if (chunk.type === 'delta') {
               text += chunk.text
-              this.emit({ type: 'delta', runId, threadId, text: chunk.text })
+              if (tentative) held += chunk.text
+              else this.emit({ type: 'delta', runId, threadId, text: chunk.text })
             } else if (chunk.type === 'thinking') this.emit({ type: 'thinking', runId, threadId, text: chunk.text })
             else if (chunk.type === 'toolCalls') calls.push(...chunk.calls)
             else {
@@ -483,6 +492,13 @@ export class Assistant<C> {
           endLoading()
         }
         if (signal.aborted) throw new LlmError('aborted', 'Respuesta cancelada.')
+        if (tentative && calls.length === 0) {
+          retried = true
+          state.scope = 'all'
+          step--
+          continue
+        }
+        if (held) this.emit({ type: 'delta', runId, threadId, text: held })
         if (!allowTools || calls.length === 0) break
         // Ids únicos dentro del paso (el proveedor puede no darlos).
         const seen = new Set<string>()

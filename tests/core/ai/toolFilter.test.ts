@@ -56,6 +56,23 @@ describe('herramientas por módulo', () => {
     expect(mentionedModules('Son 30 €').finanzas).toBe(true)
   })
 
+  it('costes, cuotas y pagos cuentan como Finanzas: con algo de Entreno, todas', () => {
+    expect(classifyQuestion('¿Cuánto me cuesta la piscina al mes?')).toBe('all')
+    expect(classifyQuestion('¿Cuánto pago de cuota del gimnasio?')).toBe('all')
+    expect(classifyQuestion('¿Cuánto me costó el seguro?')).toBe('finanzas')
+    expect(classifyQuestion('¿Cuánto pagué de luz?')).toBe('finanzas')
+    expect(classifyQuestion('¿Qué me sale más barato?')).toBe('finanzas')
+    // «cuestión» o «costumbre» no son de dinero
+    expect(mentionedModules('Una cuestión: como de costumbre').finanzas).toBe(false)
+  })
+
+  it('tras un turno de Entreno, «¿y en Mercadona?», «¿y en el súper?» o «¿y en la tienda?» son de Finanzas', () => {
+    for (const q of ['¿Y en Mercadona?', '¿y en el súper?', '¿Y en la tienda de deportes?', '¿Y en ese comercio?'])
+      expect(classifyQuestion(q, ['entreno_semana']), q).toBe('finanzas')
+    // Un comercio que no conoce sigue lo de antes (y el orquestador repite con todas si no usa herramientas)
+    expect(classifyQuestion('¿Y en Zara?', ['entreno_semana'])).toBe('entreno')
+  })
+
   it('toolOwner y toolsForScope: las del núcleo van siempre', () => {
     expect(toolOwner('finanzas_resumen_mes')).toBe('finanzas')
     expect(toolOwner('core_grafico_crear')).toBe('core')

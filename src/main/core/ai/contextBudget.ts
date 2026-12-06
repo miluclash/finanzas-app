@@ -14,7 +14,11 @@ import type { LlmMessage, LlmToolSchema } from '@shared/core/ai-types'
 export const DEFAULT_CHARS_PER_TOKEN = 3
 /** Proporciones que se aceptan al calibrar (fuera de aquí, la medida no se cree). */
 export const CHARS_PER_TOKEN_MIN = 1.5
-export const CHARS_PER_TOKEN_MAX = 6
+/**
+ * Tope prudente: una proporción alta subestima los tokens y deja pasar más historial del que cabe. Con
+ * la caché de Ollama, `prompt_eval_count` cuenta menos tokens y la proporción sale inflada (5 o más).
+ */
+export const CHARS_PER_TOKEN_MAX = 4.5
 /** Ventana si el proveedor no dice la suya. */
 export const DEFAULT_CONTEXT_TOKENS = 8192
 /** Reserva para la respuesta (con razonamiento, el modelo escribe bastante más antes de contestar). */

@@ -27,6 +27,7 @@ import {
   GOAL_STATUSES,
   GOAL_TYPES,
   SET_TYPES,
+  SWIM_PHASES,
   WORKOUT_KINDS,
   type Exercise,
   type Goal,
@@ -36,6 +37,8 @@ import {
   type MuscleGroup,
   type Routine,
   type RoutineInput,
+  type RoutineItemInput,
+  type SwimPhase,
   type TrainingEvent,
   type TrainingEventInput,
   type WeekPlan,
@@ -107,8 +110,30 @@ function plannedExercises(db: Db, routineId: number) {
     rpe: i.targetRpe,
     ...(i.targetDistanceKm != null ? { metros: Math.round(i.targetDistanceKm * 1000) } : {}),
     ...(i.targetRestSeconds != null ? { descansoSeg: i.targetRestSeconds } : {}),
-    ...(i.phase ? { fase: i.phase } : {})
+    ...(i.phase ? { fase: PHASE_ARG[i.phase] } : {})
   }))
+}
+
+/**
+ * Fase de natación para el modelo (en español) ↔ la de la base. En `entreno_rutina_guardar` y en lo que
+ * devuelven las herramientas de lectura, la distancia va en METROS (`metros`) y se guarda en km.
+ */
+const PHASE_ARG: Record<SwimPhase, string> = { WARMUP: 'calentamiento', MAIN: 'principal', COOLDOWN: 'vuelta a la calma' }
+const PHASE_ARGS = SWIM_PHASES.map((p) => PHASE_ARG[p]) as [string, ...string[]]
+const phaseOfArg = (v: string): SwimPhase => SWIM_PHASES.find((p) => PHASE_ARG[p] === v)!
+
+/** Una línea de la rutina en texto: «Crol 4×100 m · descanso 30 s · principal». */
+function routineItemText(names: Map<number, string>, i: RoutineItemInput): string {
+  const reps = i.repsMin && i.repsMax && i.repsMin !== i.repsMax ? `${i.repsMin}-${i.repsMax}` : (i.repsMin ?? i.repsMax ?? null)
+  const metros = i.targetDistanceKm != null ? `${numText(Math.round(i.targetDistanceKm * 100000) / 100)} m` : null
+  const volumen = i.targetSets && metros ? `${i.targetSets}×${metros}` : i.targetSets && reps ? `${i.targetSets}×${reps}` : i.targetSets ? `${i.targetSets} series` : (metros ?? (reps ? `${reps} reps` : null))
+  const partes = [
+    volumen,
+    i.targetRpe != null ? `RPE ${numText(i.targetRpe)}` : null,
+    i.targetRestSeconds != null ? `descanso ${i.targetRestSeconds} s` : null,
+    i.phase ? PHASE_ARG[i.phase] : null
+  ].filter(Boolean)
+  return `${names.get(i.exerciseId) ?? String(i.exerciseId)}${partes.length ? ` ${partes.join(' · ')}` : ''}`
 }
 
 function goalById(db: Db, id: number): Goal {
@@ -614,7 +639,10 @@ const RoutineArgs = z
             repsMin: z.number().int().positive().nullable().optional(),
             repsMax: z.number().int().positive().nullable().optional(),
             rpe: z.number().min(1).max(10).nullable().optional(),
-            notas: z.string().trim().max(500).nullable().optional()
+            notas: z.string().trim().max(500).nullable().optional(),
+            metros: z.number().positive().max(100_000).nullable().optional(),
+            descansoSeg: z.number().int().min(0).max(3600).nullable().optional(),
+            fase: z.enum(PHASE_ARGS).nullable().optional()
           })
           .strict()
       )
@@ -1120,7 +1148,7 @@ const actionTools: AiToolDef[] = [
     name: 'entreno_rutina_guardar',
     label: 'Preparando un tipo de entreno',
     description:
-      'Propone crear un tipo de entreno (sin id) o cambiar uno (con id; solo cambia lo que indiques; si das ejercicios, sustituyen a los previstos). NO guarda nada: Michael lo confirma.',
+      'Propone crear un tipo de entreno (sin id) o cambiar uno (con id; solo cambia lo que indiques; si das ejercicios, sustituyen a los previstos). En natación y carrera, cada ejercicio puede llevar metros por serie, descanso en segundos y fase; si no los das, se conservan los que tenía ese ejercicio. NO guarda nada: Michael lo confirma.',
     parameters: params({
       id: { type: 'integer' },
       nombre: { type: 'string' },
@@ -1137,7 +1165,10 @@ const actionTools: AiToolDef[] = [
             repsMin: { type: 'integer' },
             repsMax: { type: 'integer' },
             rpe: { type: 'number' },
-            notas: { type: 'string' }
+            notas: { type: 'string' },
+            metros: { type: ['number', 'null'], description: 'Distancia de cada serie en metros (natación, carrera).' },
+            descansoSeg: { type: ['integer', 'null'], description: 'Descanso tras cada serie, en segundos.' },
+            fase: { type: ['string', 'null'], enum: [...PHASE_ARGS, null], description: 'Fase de natación.' }
           },
           required: ['ejercicio']
         }
@@ -1156,19 +1187,31 @@ const actionTools: AiToolDef[] = [
         description: a.descripcion === undefined ? (before?.description ?? null) : a.descripcion,
         active: a.activa ?? before?.active ?? true
       }
-      if (a.ejercicios)
-        input.items = a.ejercicios.map((e) => ({
-          exerciseId: exercise(db, e.ejercicio).id,
-          targetSets: e.series ?? null,
-          repsMin: e.repsMin ?? null,
-          repsMax: e.repsMax ?? null,
-          targetRpe: e.rpe ?? null,
-          notes: e.notas ?? null
-        }))
+      if (a.ejercicios) {
+        // Metros, descanso y fase que no vengan se conservan: los del mismo ejercicio en la rutina
+        // actual (la 1.ª vez que aparece con la 1.ª que tenía, la 2.ª con la 2.ª…). `null` los quita.
+        const seen = new Map<number, number>()
+        input.items = a.ejercicios.map((e) => {
+          const exerciseId = exercise(db, e.ejercicio).id
+          const k = seen.get(exerciseId) ?? 0
+          seen.set(exerciseId, k + 1)
+          const prev = (before?.items ?? []).filter((i) => i.exerciseId === exerciseId)[k]
+          return {
+            exerciseId,
+            targetSets: e.series ?? null,
+            repsMin: e.repsMin ?? null,
+            repsMax: e.repsMax ?? null,
+            targetRpe: e.rpe ?? null,
+            notes: e.notas ?? null,
+            targetDistanceKm: e.metros === undefined ? (prev?.targetDistanceKm ?? null) : e.metros === null ? null : e.metros / 1000,
+            targetRestSeconds: e.descansoSeg === undefined ? (prev?.targetRestSeconds ?? null) : e.descansoSeg,
+            phase: e.fase === undefined ? (prev?.phase ?? null) : e.fase === null ? null : phaseOfArg(e.fase)
+          }
+        })
+      }
       parseOrThrow(RoutineSchema, input, 'Tipo de entreno')
       const names = new Map(exercises.listExercises(db).map((e) => [e.id, e.title]))
-      const itemsText = (items: Array<{ exerciseId: number }> | undefined) =>
-        items && items.length ? items.map((i) => names.get(i.exerciseId) ?? String(i.exerciseId)).join(', ') : null
+      const itemsText = (items: RoutineItemInput[] | undefined) => (items && items.length ? items.map((i) => routineItemText(names, i)).join('; ') : null)
       const fields = diff<RoutineInput>(before ? { id: before.id, name: before.name, kind: before.kind, description: before.description, active: before.active } : null, input, [
         ['Nombre', (r) => r.name],
         ['Tipo de sesión', (r) => KIND_LABEL[r.kind]],
