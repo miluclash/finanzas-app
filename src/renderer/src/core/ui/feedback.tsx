@@ -174,10 +174,34 @@ export function Tooltip({ texto, children, lado = 'top', abierto }: { texto: str
 }
 
 /* ======================= Popover ======================= */
-/** Popover: panel anclado a un botón. Esc cierra, el clic fuera cierra y el foco vuelve al botón */
+/** Zona visible para un panel flotante: la ventana menos un margen y cualquier contenedor que recorte o desplace (un modal con scroll, el área principal). */
+function zonaVisible(desde: HTMLElement | null, margen = 8) {
+  const z = { left: margen, right: window.innerWidth - margen, top: margen, bottom: window.innerHeight - margen }
+  for (let el = desde; el && el !== document.body; el = el.parentElement) {
+    const cs = getComputedStyle(el)
+    const x = cs.overflowX !== 'visible'
+    const y = cs.overflowY !== 'visible'
+    if (!x && !y) continue
+    const r = el.getBoundingClientRect()
+    if (x) {
+      z.left = Math.max(z.left, r.left + el.clientLeft + margen)
+      z.right = Math.min(z.right, r.left + el.clientLeft + el.clientWidth - margen)
+    }
+    if (y) {
+      z.top = Math.max(z.top, r.top + el.clientTop + margen)
+      z.bottom = Math.min(z.bottom, r.top + el.clientTop + el.clientHeight - margen)
+    }
+  }
+  return z
+}
+
+/** Popover: panel anclado a un botón. Esc cierra, el clic fuera cierra y el foco vuelve al botón.
+ *  El panel se recoloca para no quedar recortado por el contenedor (un modal con scroll, el borde de la ventana):
+ *  se desplaza en horizontal y, si abajo no cabe pero arriba sí, se abre hacia arriba. */
 export function Popover({ etiqueta, boton, children, alinear = 'left', abiertoInicial }: { etiqueta: string; boton: (p: { abierto: boolean; alternar: () => void; id: string }) => ReactNode; children: (cerrar: () => void) => ReactNode; alinear?: 'left' | 'right'; abiertoInicial?: boolean }) {
   const [abierto, setAbierto] = useState(!!abiertoInicial)
   const raiz = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
   const id = useId()
   const cerrar = useCallback(() => {
     setAbierto(false)
@@ -189,13 +213,47 @@ export function Popover({ etiqueta, boton, children, alinear = 'left', abiertoIn
     document.addEventListener('mousedown', fuera)
     return () => document.removeEventListener('mousedown', fuera)
   }, [abierto])
+  // Se coloca directamente en el DOM (sin estado): se parte de la posición natural, se mide y se corrige.
+  useLayoutEffect(() => {
+    const p = panel.current
+    const r = raiz.current
+    if (!abierto || !p || !r) return
+    const colocar = () => {
+      p.style.translate = ''
+      p.style.top = ''
+      p.style.bottom = ''
+      p.style.marginTop = ''
+      p.style.marginBottom = ''
+      const z = zonaVisible(p.parentElement)
+      const m = p.getBoundingClientRect()
+      const t = r.getBoundingClientRect()
+      let x = 0
+      if (m.right > z.right) x = z.right - m.right
+      if (m.left + x < z.left) x = z.left - m.left
+      if (x) p.style.translate = `${x}px 0`
+      if (m.bottom > z.bottom && m.height + 8 <= t.top - z.top) {
+        p.style.top = 'auto'
+        p.style.bottom = '100%'
+        p.style.marginTop = '0'
+        p.style.marginBottom = '0.5rem'
+      }
+    }
+    colocar()
+    const ro = new ResizeObserver(colocar)
+    ro.observe(p)
+    window.addEventListener('resize', colocar)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', colocar)
+    }
+  }, [abierto])
   return (
     <div ref={raiz} className="relative inline-block" onKeyDown={(e) => abierto && e.key === 'Escape' && (e.stopPropagation(), cerrar())}>
       <span data-popover-trigger-wrap className="contents">
         {boton({ abierto, alternar: () => setAbierto((v) => !v), id })}
       </span>
       {abierto && (
-        <div id={id} role="dialog" data-popover-panel aria-label={etiqueta} className={cx('elevated pop-in absolute top-full z-30 mt-2 r-card p-4', alinear === 'right' ? 'right-0' : 'left-0')}>
+        <div ref={panel} id={id} role="dialog" data-popover-panel aria-label={etiqueta} className={cx('elevated pop-in absolute top-full z-30 mt-2 r-card p-4', alinear === 'right' ? 'right-0' : 'left-0')}>
           {children(cerrar)}
         </div>
       )}
@@ -261,7 +319,7 @@ function ModalCuerpo({ titulo, descripcion, onCerrar, children, pie, ancho = 'md
 }
 
 /** Confirmación de una acción delicada: el botón destructivo no recibe el foco inicial */
-export function ConfirmDialog({ titulo, texto, confirmar, onConfirmar, onCancelar, peligro = true }: { titulo: string; texto: string; confirmar: string; onConfirmar: () => void; onCancelar: () => void; peligro?: boolean }) {
+export function ConfirmDialog({ titulo, texto, confirmar, onConfirmar, onCancelar, peligro = true, textoCancelar = 'Cancelar' }: { titulo: string; texto: string; confirmar: string; onConfirmar: () => void; onCancelar: () => void; peligro?: boolean; textoCancelar?: string }) {
   const cancelar = useRef<HTMLButtonElement>(null)
   return (
     <Modal
@@ -273,7 +331,7 @@ export function ConfirmDialog({ titulo, texto, confirmar, onConfirmar, onCancela
       pie={
         <>
           <Button ref={cancelar} variant="ghost" onClick={onCancelar}>
-            Cancelar
+            {textoCancelar}
           </Button>
           <Button variant={peligro ? 'danger-solid' : 'primary'} onClick={onConfirmar}>
             {confirmar}

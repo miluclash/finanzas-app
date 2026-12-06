@@ -214,7 +214,7 @@ function Calendario({ value, onElegir }: { value: string; onElegir: (v: string) 
     setFoco(iso(f))
   }
   return (
-    <div className="w-72">
+    <div className="w-72 max-w-[calc(100vw-4rem)]">
       <div className="mb-3 flex items-center justify-between">
         <IconButton variant="ghost" size="sm" etiqueta="Mes anterior" icono={<CaretLeft size={16} />} onClick={() => setMes(new Date(mes.getFullYear(), mes.getMonth() - 1, 1))} />
         <div className="t-card-title capitalize" aria-live="polite">
