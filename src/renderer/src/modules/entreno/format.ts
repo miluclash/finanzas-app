@@ -99,6 +99,9 @@ export function formatTiempo(seg: number | null | undefined): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`
 }
 
+/** Metros que suman unas series (la distancia se guarda en km): 0,4 + 0,4 -> 800. */
+export const metrosDe = (sets: readonly { distanceKm: number | null }[]): number => Math.round(sets.reduce((a, s) => a + (s.distanceKm ?? 0), 0) * 1000)
+
 /** Menos de 1 km en metros («400 m»); desde 1 km en kilómetros («5,2 km»). */
 export function formatDistancia(km: number | null | undefined): string {
   if (km === null || km === undefined) return '—'

@@ -1,10 +1,12 @@
 // Plan › Tipos de entreno: «Fuerza A», «Natación», «Running»… cada uno con su tipo de sesión, alias de Hevy y, si quieres, ejercicios previstos.
 import { ArrowDown, ArrowUp, Barbell, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
 import { useRef, useState } from 'react'
-import { WORKOUT_KINDS, type Exercise, type Routine, type RoutineItemInput, type WorkoutKind } from '@shared/modules/entreno/types'
+import { SWIM_PHASE_LABELS } from '@shared/modules/entreno/swim'
+import { SWIM_PHASES, WORKOUT_KINDS, type Exercise, type Routine, type RoutineItemInput, type SwimPhase, type WorkoutKind } from '@shared/modules/entreno/types'
 import { Button, Checkbox, ConfirmDialog, EmptyState, ErrorState, IconButton, LoadingState, Modal, Select, Switch, Tag, TextField, Tooltip } from '../../core/ui'
 import { useApi, useApiMutation } from '../../lib/api'
-import { KIND_LABEL, leerEntero, leerNumero, textoNumero } from './format'
+import { leerDistanciaCarrera, textoDistanciaExacta } from './carrera'
+import { KIND_LABEL, leerDistanciaKm, leerEntero, leerNumero, textoNumero } from './format'
 import { ErrorDeServidor } from './PlanPiezas'
 import { KindTag } from './Piezas'
 
@@ -106,7 +108,7 @@ export function TiposEntreno() {
 }
 
 /* ======================= Editar o crear ======================= */
-type ItemForm = { key: number; exerciseId: number; series: string; repsMin: string; repsMax: string; rpe: string; notes: string | null }
+type ItemForm = { key: number; exerciseId: number; series: string; repsMin: string; repsMax: string; rpe: string; notes: string | null; dist: string; descanso: string; fase: '' | SwimPhase }
 let clave = 1
 
 function TipoModal({ id, lista, onCerrar }: { id: number | 'nuevo'; lista: Routine[]; onCerrar: () => void }) {
@@ -119,7 +121,7 @@ function TipoModal({ id, lista, onCerrar }: { id: number | 'nuevo'; lista: Routi
   const [alias, setAlias] = useState<string[]>(actual?.aliases.map((a) => a.alias) ?? [])
   const [nuevoAlias, setNuevoAlias] = useState('')
   const [items, setItems] = useState<ItemForm[]>(() =>
-    (actual?.items ?? []).map((i) => ({ key: clave++, exerciseId: i.exerciseId, series: textoNumero(i.targetSets), repsMin: textoNumero(i.repsMin), repsMax: textoNumero(i.repsMax), rpe: textoNumero(i.targetRpe), notes: i.notes }))
+    (actual?.items ?? []).map((i) => ({ key: clave++, exerciseId: i.exerciseId, series: textoNumero(i.targetSets), repsMin: textoNumero(i.repsMin), repsMax: textoNumero(i.repsMax), rpe: textoNumero(i.targetRpe), notes: i.notes, dist: textoDistanciaExacta(i.targetDistanceKm), descanso: textoNumero(i.targetRestSeconds), fase: i.phase ?? '' }))
   )
   const [nuevoEjercicio, setNuevoEjercicio] = useState('')
   const [intentado, setIntentado] = useState(false)
@@ -137,7 +139,14 @@ function TipoModal({ id, lista, onCerrar }: { id: number | 'nuevo'; lista: Routi
   const errorNombre = intentado && !nombre.trim() ? 'Ponle un nombre al tipo de entreno.' : undefined
   const duplicado = lista.some((r) => r.id !== actual?.id && r.name.trim().toLowerCase() === nombre.trim().toLowerCase())
 
+  const esNatacion = (eid: number) => catalogo.find((e) => e.id === eid)?.category === 'SWIM'
   const leerItem = (i: ItemForm): RoutineItemInput | string => {
+    const natacion = esNatacion(i.exerciseId)
+    // Distancia objetivo: en natación, sin unidad son metros; en lo demás, kilómetros. Se guarda en km.
+    const dist = natacion ? leerDistanciaKm(i.dist) : leerDistanciaCarrera(i.dist)
+    const descanso = leerEntero(i.descanso)
+    if (Number.isNaN(dist) || (dist !== null && dist <= 0)) return `En «${nombreEj(i.exerciseId)}», la distancia se escribe como ${natacion ? '400 o 400 m' : '5 km o 400 m'}.`
+    if (Number.isNaN(descanso)) return `En «${nombreEj(i.exerciseId)}», el descanso son segundos enteros, por ejemplo 30.`
     const targetSets = leerEntero(i.series)
     const repsMin = leerEntero(i.repsMin)
     const repsMax = leerEntero(i.repsMax)
@@ -146,7 +155,7 @@ function TipoModal({ id, lista, onCerrar }: { id: number | 'nuevo'; lista: Routi
     if (malo) return `Revisa los números de «${nombreEj(i.exerciseId)}»: tienen que ser positivos.`
     if (repsMin !== null && repsMax !== null && repsMin > repsMax) return `En «${nombreEj(i.exerciseId)}», las repeticiones mínimas no pueden pasar de las máximas.`
     if (targetRpe !== null && targetRpe > 10) return `En «${nombreEj(i.exerciseId)}», el RPE va de 1 a 10.`
-    return { exerciseId: i.exerciseId, targetSets, repsMin, repsMax, targetRpe, notes: i.notes }
+    return { exerciseId: i.exerciseId, targetSets, repsMin, repsMax, targetRpe, notes: i.notes, targetDistanceKm: dist, targetRestSeconds: descanso, phase: natacion && i.fase ? i.fase : null }
   }
   const leidos = items.map(leerItem)
   const errorItems = leidos.find((x): x is string => typeof x === 'string')
@@ -264,7 +273,7 @@ function TipoModal({ id, lista, onCerrar }: { id: number | 'nuevo'; lista: Routi
 
           <section aria-label="Ejercicios previstos" className="border-t border-line pt-6">
             <h3 className="t-card-title mb-1">Ejercicios previstos (opcional)</h3>
-            <p className="t-label mb-3">Una guía de lo que sueles hacer. No cambia lo que registras ni el plan de la semana.</p>
+            <p className="t-label mb-3">Una guía de lo que sueles hacer. No cambia el plan de la semana: la usa el botón «Rellenar con la rutina» al apuntar una sesión.</p>
             {items.length > 0 && (
               <ul className="mb-3 flex flex-col gap-3">
                 {items.map((i) => (
@@ -280,6 +289,28 @@ function TipoModal({ id, lista, onCerrar }: { id: number | 'nuevo'; lista: Routi
                       <TextField label="Reps mín." tamano="sm" inputMode="numeric" value={i.repsMin} onChange={(e) => cambiarItem(i.key, { repsMin: e.target.value })} className="[&_input]:tabular-nums" />
                       <TextField label="Reps máx." tamano="sm" inputMode="numeric" value={i.repsMax} onChange={(e) => cambiarItem(i.key, { repsMax: e.target.value })} className="[&_input]:tabular-nums" />
                       <TextField label="RPE" tamano="sm" inputMode="decimal" value={i.rpe} onChange={(e) => cambiarItem(i.key, { rpe: e.target.value })} className="[&_input]:tabular-nums" />
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <TextField
+                        label={esNatacion(i.exerciseId) ? 'Metros por serie' : 'Distancia por serie'}
+                        tamano="sm"
+                        value={i.dist}
+                        onChange={(e) => cambiarItem(i.key, { dist: e.target.value })}
+                        placeholder={esNatacion(i.exerciseId) ? '400 m' : '5 km'}
+                        autoComplete="off"
+                        className="[&_input]:tabular-nums"
+                      />
+                      <TextField label="Descanso (s)" tamano="sm" inputMode="numeric" value={i.descanso} onChange={(e) => cambiarItem(i.key, { descanso: e.target.value })} placeholder="30" className="[&_input]:tabular-nums" />
+                      {esNatacion(i.exerciseId) && (
+                        <Select className="col-span-2" label="Fase" tamano="sm" value={i.fase} onChange={(e) => cambiarItem(i.key, { fase: e.target.value as '' | SwimPhase })}>
+                          <option value="">Sin fase</option>
+                          {SWIM_PHASES.map((p) => (
+                            <option key={p} value={p}>
+                              {SWIM_PHASE_LABELS[p]}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -304,7 +335,7 @@ function TipoModal({ id, lista, onCerrar }: { id: number | 'nuevo'; lista: Routi
                 icon={<Plus size={14} weight="bold" aria-hidden />}
                 disabled={!nuevoEjercicio}
                 onClick={() => {
-                  setItems((l) => [...l, { key: clave++, exerciseId: Number(nuevoEjercicio), series: '', repsMin: '', repsMax: '', rpe: '', notes: null }])
+                  setItems((l) => [...l, { key: clave++, exerciseId: Number(nuevoEjercicio), series: '', repsMin: '', repsMax: '', rpe: '', notes: null, dist: '', descanso: '', fase: '' }])
                   setNuevoEjercicio('')
                 }}
               >

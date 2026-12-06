@@ -1,17 +1,18 @@
 // Alta rápida y edición de movimientos y transferencias.
 // Orden de los campos: importe, concepto, categoría y cuenta, fecha, acciones. Foco inicial en el importe;
 // Intro guarda, Esc cierra y el foco vuelve a quien lo abrió (lo hace el Modal del sistema de diseño).
-import { ArrowRight, CaretDown, CaretRight, CheckCircle, Info, LinkSimple } from '@phosphor-icons/react'
+import { ArrowRight, CaretDown, CaretRight, CheckCircle, Info, Lightning, LinkSimple } from '@phosphor-icons/react'
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { addDays, formatDate, todayISO } from '@shared/dates'
 import { applySign } from '@shared/modules/finanzas/validation'
 import { NATURE_LABEL, TX_TYPE_LABEL } from '@shared/modules/finanzas/labels'
 import { formatEur } from '@shared/money'
+import type { TxSuggestion } from '@shared/modules/finanzas/shortcuts-types'
 import type { Nature, Transaction, TxStatus, TxType } from '@shared/modules/finanzas/types'
 import { api, useApi, useApiMutation } from '../../../lib/api'
 import { useCatalog } from '../../../lib/catalog'
-import { Button, ConfirmDialog, DatePicker, hayCapaAbierta, Modal, MoneyField, SegmentedControl, Select, StatusBadge, TextArea, TextField } from '../../../core/ui'
+import { Button, ConfirmDialog, DatePicker, hayCapaAbierta, Modal, MoneyField, SegmentedControl, Select, StatusBadge, Tag, TextArea, TextField } from '../../../core/ui'
 
 type TransferDefaults = { fromAccountId?: string; toAccountId?: string; amountCents?: number; description?: string; goalId?: string; date?: string }
 type EditorState = { kind: 'tx'; id?: string; defaults?: Partial<Transaction> } | { kind: 'transfer'; transferId?: string; defaults?: TransferDefaults } | null
@@ -129,6 +130,9 @@ function enfocarPrimerError() {
 
 const ERROR_IMPORTE = 'Escribe un importe mayor que cero.'
 
+/** Para comparar lo escrito con una palabra clave: sin acentos, en minúsculas y con los espacios colapsados. */
+const normClave = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim()
+
 function TxModal({
   id,
   defaults,
@@ -244,9 +248,12 @@ function TxModal({
   // Autocompletado desde el historial, con flechas e Intro
   const [focusDesc, setFocusDesc] = useState(false)
   const [sugIdx, setSugIdx] = useState(-1)
-  const sugg = useApi('finanzas:tx.suggest', [description], { enabled: focusDesc && !id && description.trim().length >= 2 })
-  const sugerencias = focusDesc ? (sugg.data ?? []) : []
+  // Los atajos primero y luego el historial con las variantes agrupadas (`tx.suggest` sigue existiendo, pero esto ya no lo usa)
+  const sugg = useApi('finanzas:tx.suggestGrouped', [description], { enabled: focusDesc && !id && description.trim().length >= 2 })
+  const sugerencias: TxSuggestion[] = focusDesc ? (sugg.data ?? []) : []
   useEffect(() => setSugIdx(-1), [description])
+  /** Atajo ya aplicado en este formulario: una palabra clave no vuelve a pisar lo que se haya cambiado después. */
+  const atajoAplicado = useRef<string | null>(null)
 
   // Gastos candidatos para enlazar un reembolso
   const refundCandidates = useApi(
@@ -309,16 +316,43 @@ function TxModal({
     ])
   }
 
-  const elegirSugerencia = (s: NonNullable<typeof sugg.data>[number]) => {
-    setDescription(s.description)
-    if (['EXPENSE', 'INCOME', 'REFUND', 'ADJUSTMENT'].includes(s.type)) setType(s.type)
-    setAccountId(maps.account.get(s.accountId)?.active ? s.accountId : accountId)
-    setCategoryId(s.categoryId ?? '')
-    setSubcategoryId(s.subcategoryId ?? '')
+  const elegirSugerencia = (s: TxSuggestion) => {
+    const p = s.prefill
+    setDescription(p.description)
+    if (['EXPENSE', 'INCOME', 'REFUND'].includes(p.type)) setType(p.type as TxType)
+    // En un movimiento existente no se pisan ni la cuenta ni el importe
+    if (!id && p.accountId && maps.account.get(p.accountId)?.active) setAccountId(p.accountId)
+    if (!id && p.amountCents !== null) setAmount(p.amountCents)
+    setCategoryId(p.categoryId ?? '')
+    setSubcategoryId(p.subcategoryId ?? '')
     setNewSub(null)
-    if (s.merchant) setMerchant(s.merchant)
+    if (p.merchant) setMerchant(p.merchant)
+    if (!id && s.kind === 'shortcut') {
+      atajoAplicado.current = s.shortcutId
+      if (p.recurringId) {
+        setRecurringId(p.recurringId)
+        setMore(true)
+      }
+    }
     setFocusDesc(false)
     importeRef.current?.focus()
+  }
+
+  /** Si lo escrito es exactamente una palabra clave de un atajo, se aplica ese atajo (solo en movimientos nuevos). Devuelve si lo ha aplicado. */
+  const aplicarPalabraClave = async (): Promise<boolean> => {
+    const texto = description.trim()
+    if (id || texto.length < 2) return false
+    let lista: TxSuggestion[]
+    try {
+      lista = await api('finanzas:tx.suggestGrouped', texto)
+    } catch {
+      return false
+    }
+    const q = normClave(texto)
+    const hit = lista.find((s) => s.kind === 'shortcut' && s.keyword !== null && normClave(s.keyword) === q)
+    if (!hit || hit.shortcutId === atajoAplicado.current) return false
+    elegirSugerencia(hit)
+    return true
   }
 
   if (id && existing?.investmentOpId) {
@@ -446,18 +480,35 @@ function TxModal({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 onFocus={() => setFocusDesc(true)}
-                onBlur={() => setTimeout(() => setFocusDesc(false), 150)}
+                onBlur={() => {
+                  void aplicarPalabraClave()
+                  setTimeout(() => setFocusDesc(false), 150)
+                }}
                 onKeyDown={(e) => {
-                  if (!sugerencias.length) return
-                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  if (sugerencias.length) {
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      e.preventDefault()
+                      setSugIdx((i) => (e.key === 'ArrowDown' ? (i + 1) % sugerencias.length : (i - 1 + sugerencias.length) % sugerencias.length))
+                      return
+                    }
+                    if (e.key === 'Enter' && sugIdx >= 0) {
+                      e.preventDefault()
+                      elegirSugerencia(sugerencias[sugIdx])
+                      return
+                    }
+                    if (e.key === 'Escape') {
+                      e.stopPropagation()
+                      setFocusDesc(false)
+                      return
+                    }
+                  }
+                  // Intro con una palabra clave exacta: aplica el atajo; si no lo es, el formulario se envía como siempre
+                  if (e.key === 'Enter' && !id && description.trim().length >= 2) {
                     e.preventDefault()
-                    setSugIdx((i) => (e.key === 'ArrowDown' ? (i + 1) % sugerencias.length : (i - 1 + sugerencias.length) % sugerencias.length))
-                  } else if (e.key === 'Enter' && sugIdx >= 0) {
-                    e.preventDefault()
-                    elegirSugerencia(sugerencias[sugIdx])
-                  } else if (e.key === 'Escape') {
-                    e.stopPropagation()
-                    setFocusDesc(false)
+                    const form = e.currentTarget.form
+                    void aplicarPalabraClave().then((aplicado) => {
+                      if (!aplicado) form?.requestSubmit()
+                    })
                   }
                 }}
                 placeholder="Ej.: Mercadona, Nómina octubre…"
@@ -469,25 +520,43 @@ function TxModal({
                 error={mostrar(errConcepto)}
               />
               {sugerencias.length > 0 && (
-                <ul id={`${uid}-sug`} role="listbox" aria-label="Sugerencias del historial" className="elevated absolute z-10 mt-1 max-h-56 w-full overflow-y-auto r-control py-1">
-                  {sugerencias.map((s, i) => (
-                    <li key={s.description} role="option" aria-selected={i === sugIdx}>
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        className={`t-body flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-interactive ${i === sugIdx ? 'bg-interactive' : ''}`}
-                        onMouseDown={(e) => {
-                          e.preventDefault()
-                          elegirSugerencia(s)
-                        }}
-                      >
-                        <span className="truncate">{s.description}</span>
-                        <span className="t-meta shrink-0">
-                          {s.categoryId ? maps.category.get(s.categoryId)?.name : ''} · {formatEur(s.lastAmountCents)}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
+                <ul id={`${uid}-sug`} role="listbox" aria-label="Sugerencias: atajos e historial" className="elevated absolute z-10 mt-1 max-h-72 w-full overflow-y-auto r-control py-1">
+                  {sugerencias.map((s, i) => {
+                    const p = s.prefill
+                    const detalle = [p.categoryId ? maps.category.get(p.categoryId)?.name : null, p.amountCents !== null ? formatEur(p.amountCents) : null].filter(Boolean).join(' · ')
+                    return (
+                      <li key={`${s.kind}:${s.shortcutId ?? s.label}`} role="option" aria-selected={i === sugIdx}>
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          className={`t-body flex w-full flex-col gap-0.5 px-3 py-2 text-left hover:bg-interactive ${i === sugIdx ? 'bg-interactive' : ''}`}
+                          onMouseDown={(e) => {
+                            e.preventDefault()
+                            elegirSugerencia(s)
+                          }}
+                        >
+                          <span className="flex w-full items-center justify-between gap-3">
+                            <span className="flex min-w-0 items-center gap-2">
+                              {s.kind === 'shortcut' && (
+                                <Tag tono="accent" icono={<Lightning size={12} weight="fill" aria-hidden />}>
+                                  Atajo
+                                </Tag>
+                              )}
+                              <span className="truncate">{s.label}</span>
+                            </span>
+                            <span className="t-meta shrink-0">{detalle}</span>
+                          </span>
+                          {(s.keyword || s.variants.length > 0) && (
+                            <span className="t-meta truncate">
+                              {s.keyword && `Palabra clave: ${s.keyword}`}
+                              {s.keyword && s.variants.length > 0 && ' · '}
+                              {s.variants.length > 0 && `También: ${s.variants.slice(0, 3).join(', ')}${s.variants.length > 3 ? `… (+${s.variants.length - 3})` : ''}`}
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    )
+                  })}
                 </ul>
               )}
             </div>

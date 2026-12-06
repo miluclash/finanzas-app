@@ -2,10 +2,12 @@ import { ArrowLeft, Info, PencilSimple, Trash, Trophy } from '@phosphor-icons/re
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import type { RecordHitView } from '@shared/modules/entreno/metrics/views'
+import { formatPace, formatSpeed, paceTotals, setSpeedPace } from '@shared/modules/entreno/pace'
+import { groupByPhase, hasSwimPhases, swimPhaseLabel } from '@shared/modules/entreno/swim'
 import { WORKOUT_KINDS, type WorkoutDetail, type WorkoutExercise, type WorkoutExtrasInput, type WorkoutKind } from '@shared/modules/entreno/types'
 import { Button, ConfirmDialog, ErrorState, LoadingState, PageHeader, Select, Tag, TextArea } from '../../core/ui'
 import { useApi, useApiMutation } from '../../lib/api'
-import { anteriorRecord, fechaDe, formatDistancia, formatDuracion, formatKg, formatNum, formatTiempo, horaDe, KIND_LABEL, marcaRecord, nombreRecord, SET_TYPE_LABEL } from './format'
+import { anteriorRecord, fechaDe, formatDistancia, formatDuracion, formatEntero, formatKg, formatNum, formatTiempo, horaDe, KIND_LABEL, marcaRecord, metrosDe, nombreRecord, SET_TYPE_LABEL } from './format'
 import { KindTag, OrigenTag, resumenContenido } from './Piezas'
 
 /** Entreno · detalle de una sesión: ejercicios con sus series y los campos propios (tipo, esfuerzo, notas). */
@@ -19,6 +21,8 @@ export function SesionDetallePage() {
   const borrar = useApiMutation('entreno:workouts.delete', { success: 'Sesión borrada' })
   // Récords que se baten en esta sesión (se calculan, no se guardan). Si falla, la sesión se ve igual, sin marcas.
   const records = useApi('entreno:metrics.workoutRecords', [wid], { enabled: Number.isInteger(wid) && wid > 0, retry: false })
+  // Qué tipos de serie cuentan para el ritmo medio es un ajuste de Entreno (por defecto, los calentamientos no)
+  const ajustes = useApi('entreno:settings.get', [])
 
   const atras = (
     <Link to="/entreno/sesiones" className="t-label mb-4 inline-flex items-center gap-1 font-semibold text-accent-text hover:underline">
@@ -41,6 +45,9 @@ export function SesionDetallePage() {
     )
   const w = q.data
   const hevy = w.source === 'HEVY'
+  const totales = ajustes.data ? paceTotals(w.exercises.flatMap((e) => e.sets), ajustes.data.countedSetTypes) : null
+  // Natación con fases: el detalle se agrupa en calentamiento, principal y vuelta a la calma
+  const porFases = hasSwimPhases(w.exercises) ? groupByPhase(w.exercises) : null
   const horario = `${fechaDe(w.startTime)} · ${horaDe(w.startTime)}${w.endTime ? `–${horaDe(w.endTime)}` : ''}`
 
   return (
@@ -83,10 +90,46 @@ export function SesionDetallePage() {
               Series de Hevy, solo lectura. Se corrigen en Hevy y se reimportan.
             </p>
           )}
+          {totales && totales.sets > 0 && (
+            <section aria-label="Ritmo de la sesión" className="card">
+              <h2 className="t-card-title mb-3">Ritmo de la sesión</h2>
+              <dl className="auto-grid">
+                <div>
+                  <dt className="t-label">Distancia</dt>
+                  <dd className="t-kpi mt-1 tnum">{formatDistancia(totales.distanceKm)}</dd>
+                </div>
+                <div>
+                  <dt className="t-label">Tiempo</dt>
+                  <dd className="t-kpi mt-1 tnum">{formatTiempo(totales.durationSeconds)}</dd>
+                </div>
+                <div>
+                  <dt className="t-label">Velocidad media</dt>
+                  <dd className="t-kpi mt-1 tnum">{formatSpeed(totales.speedKmh) || '—'}</dd>
+                </div>
+                <div>
+                  <dt className="t-label">Ritmo medio</dt>
+                  <dd className="t-kpi mt-1 tnum">{formatPace(totales.paceSecondsPerKm) || '—'}</dd>
+                </div>
+              </dl>
+              <p className="t-meta mt-3">
+                Cuentan {totales.sets} {totales.sets === 1 ? 'serie' : 'series'} con distancia y tiempo, según los tipos de serie que cuentan en Ajustes de Entreno.
+              </p>
+            </section>
+          )}
           {w.exercises.length === 0 && <p className="t-label">Esta sesión no tiene ejercicios.</p>}
-          {w.exercises.map((e) => (
-            <EjercicioSesion key={e.exerciseOrder} e={e} records={(records.data ?? []).filter((h) => h.exerciseId === e.exerciseId)} />
-          ))}
+          {porFases
+            ? porFases.map((g) => (
+                <section key={g.phase ?? 'sin-fase'} aria-labelledby={`fase-${g.phase ?? 'ninguna'}`} className="flex flex-col gap-4">
+                  <h2 id={`fase-${g.phase ?? 'ninguna'}`} className="t-section flex flex-wrap items-baseline gap-x-3">
+                    {swimPhaseLabel(g.phase)}
+                    <span className="t-label tnum font-normal">{formatEntero(metrosDe(g.exercises.flatMap((e) => e.sets)))} m</span>
+                  </h2>
+                  {g.exercises.map((e) => (
+                    <EjercicioSesion key={`${g.phase}-${e.exerciseOrder}`} ocultarTipoNormal e={e} records={(records.data ?? []).filter((h) => h.exerciseId === e.exerciseId)} />
+                  ))}
+                </section>
+              ))
+            : w.exercises.map((e) => <EjercicioSesion key={e.exerciseOrder} e={e} records={(records.data ?? []).filter((h) => h.exerciseId === e.exerciseId)} />)}
         </div>
         <div className="col-span-12 @4xl:col-span-4">
           <ValoracionCard key={w.updatedAt} w={w} />
@@ -114,14 +157,19 @@ export function SesionDetallePage() {
 }
 
 /** Un ejercicio de la sesión con sus series. Solo salen las columnas que tienen algún dato. */
-function EjercicioSesion({ e, records }: { e: WorkoutExercise; records: RecordHitView[] }) {
+function EjercicioSesion({ e, records, ocultarTipoNormal }: { e: WorkoutExercise; records: RecordHitView[]; ocultarTipoNormal?: boolean }) {
   const hay = (f: (s: WorkoutExercise['sets'][number]) => unknown) => e.sets.some((s) => f(s) !== null)
   const cols = {
+    // En el detalle por fases (natación) el tipo «Normal» no aporta nada
+    tipo: !ocultarTipoNormal || e.sets.some((s) => s.setType !== 'normal'),
     peso: hay((s) => s.weightKg),
     reps: hay((s) => s.reps),
     dist: hay((s) => s.distanceKm),
     tiempo: hay((s) => s.durationSeconds),
+    // Velocidad y ritmo solo salen cuando alguna serie tiene distancia y tiempo
+    ritmo: e.sets.some((s) => setSpeedPace(s).speedKmh !== null),
     rpe: hay((s) => s.rpe),
+    descanso: hay((s) => s.restSeconds),
     notas: hay((s) => s.notes)
   }
   const importadoComo = e.exerciseTitle !== e.catalogTitle
@@ -158,28 +206,37 @@ function EjercicioSesion({ e, records }: { e: WorkoutExercise; records: RecordHi
           <thead>
             <tr>
               <th scope="col">Serie</th>
-              <th scope="col">Tipo</th>
+              {cols.tipo && <th scope="col">Tipo</th>}
               {cols.peso && <th scope="col" style={{ textAlign: 'right' }}>Peso</th>}
               {cols.reps && <th scope="col" style={{ textAlign: 'right' }}>Reps</th>}
               {cols.dist && <th scope="col" style={{ textAlign: 'right' }}>Distancia</th>}
               {cols.tiempo && <th scope="col" style={{ textAlign: 'right' }}>Tiempo</th>}
+              {cols.ritmo && <th scope="col" style={{ textAlign: 'right' }}>Velocidad</th>}
+              {cols.ritmo && <th scope="col" style={{ textAlign: 'right' }}>Ritmo</th>}
+              {cols.descanso && <th scope="col" style={{ textAlign: 'right' }}>Descanso</th>}
               {cols.rpe && <th scope="col" style={{ textAlign: 'right' }}>RPE</th>}
               {cols.notas && <th scope="col">Nota</th>}
             </tr>
           </thead>
           <tbody>
-            {e.sets.map((s, i) => (
+            {e.sets.map((s, i) => {
+              const vr = setSpeedPace(s)
+              return (
               <tr key={s.id}>
                 <td className="tnum text-ink-2">{i + 1}</td>
-                <td className={s.setType === 'normal' ? 'text-ink-3' : 'font-semibold'}>{SET_TYPE_LABEL[s.setType]}</td>
+                {cols.tipo && <td className={s.setType === 'normal' ? 'text-ink-3' : 'font-semibold'}>{SET_TYPE_LABEL[s.setType]}</td>}
                 {cols.peso && <td className="tnum text-right">{formatKg(s.weightKg)}</td>}
                 {cols.reps && <td className="tnum text-right">{formatNum(s.reps)}</td>}
                 {cols.dist && <td className="tnum text-right">{formatDistancia(s.distanceKm)}</td>}
                 {cols.tiempo && <td className="tnum text-right">{formatTiempo(s.durationSeconds)}</td>}
+                {cols.ritmo && <td className="tnum text-right">{formatSpeed(vr.speedKmh) || '—'}</td>}
+                {cols.ritmo && <td className="tnum text-right">{formatPace(vr.paceSecondsPerKm) || '—'}</td>}
+                {cols.descanso && <td className="tnum text-right">{s.restSeconds === null ? '—' : `${s.restSeconds} s`}</td>}
                 {cols.rpe && <td className="tnum text-right">{formatNum(s.rpe)}</td>}
                 {cols.notas && <td className="t-label">{s.notes ?? ''}</td>}
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
       </div>

@@ -1,19 +1,62 @@
 import { ArrowRight, Plus, Repeat } from '@phosphor-icons/react'
 import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { formatDate } from '@shared/dates'
 import { FREQUENCY_LABEL, RECURRING_KIND_LABEL } from '@shared/modules/finanzas/labels'
 import { formatEur } from '@shared/money'
 import { FREQUENCIES, RECURRING_KINDS, type Frequency, type RecurringKind, type RecurringRule } from '@shared/modules/finanzas/types'
+import { AtajosPanel } from './Atajos'
 import { DataTable, type Column } from './components/DataTable'
-import { Button, Card, Checkbox, CifraEur, ConfirmDialog, EmptyState, ErrorState, Importe, LoadingState, Modal, MoneyField, PageHeader, Select, StatusBadge, Tag, TextArea, TextField } from '../../core/ui'
+import { Button, Card, Checkbox, CifraEur, ConfirmDialog, EmptyState, ErrorState, Importe, LoadingState, Modal, MoneyField, PageHeader, Select, StatusBadge, Tabs, Tag, TextArea, TextField } from '../../core/ui'
 import { useApi, useApiMutation } from '../../lib/api'
 import { useCatalog } from '../../lib/catalog'
 import type { ApiResult } from '../../../../main/app'
 
 type Row = ApiResult<'finanzas:recurring.list'>[number]
 
+type Vista = 'recurrentes' | 'atajos'
+
+/** Finanzas · Recurrentes, con la pestaña Atajos (nombres estándar con palabras clave). */
 export function RecurringPage() {
+  const [params, setParams] = useSearchParams()
+  const vista: Vista = params.get('vista') === 'atajos' ? 'atajos' : 'recurrentes'
+  const irA = (v: Vista) => setParams(v === 'recurrentes' ? {} : { vista: v }, { replace: true })
+  const [atajoNuevo, setAtajoNuevo] = useState(false)
+  const pestanas = (
+    <div className="mb-6">
+      <Tabs<Vista>
+        label="Secciones de recurrentes"
+        value={vista}
+        onChange={irA}
+        pestanas={[
+          { id: 'recurrentes', texto: 'Recurrentes' },
+          { id: 'atajos', texto: 'Atajos' }
+        ]}
+      />
+    </div>
+  )
+  if (vista === 'atajos')
+    return (
+      <div data-module="finanzas">
+        <PageHeader
+          titulo="Recurrentes"
+          texto="Los atajos son nombres estándar con palabras clave: al escribir una, el movimiento nuevo se rellena solo."
+          acciones={
+            <Button variant="primary" icon={<Plus size={16} weight="bold" />} onClick={() => setAtajoNuevo(true)}>
+              Nuevo atajo
+            </Button>
+          }
+        />
+        {pestanas}
+        <div role="tabpanel" aria-label="Atajos">
+          <AtajosPanel nuevo={atajoNuevo} onNuevoCerrado={() => setAtajoNuevo(false)} />
+        </div>
+      </div>
+    )
+  return <RecurrentesTab pestanas={pestanas} />
+}
+
+function RecurrentesTab({ pestanas }: { pestanas: React.ReactNode }) {
   const q = useApi('finanzas:recurring.list', [])
   const { accountName, categoryName } = useCatalog()
   const [editing, setEditing] = useState<RecurringRule | 'new' | null>(null)
@@ -33,6 +76,7 @@ export function RecurringPage() {
     return (
       <div data-module="finanzas">
         {cabecera}
+        {pestanas}
         <div className="card">
           <LoadingState filas={3} etiqueta="Cargando los recurrentes" />
         </div>
@@ -42,6 +86,7 @@ export function RecurringPage() {
     return (
       <div data-module="finanzas">
         {cabecera}
+        {pestanas}
         <ErrorState titulo="No se han podido cargar los recurrentes" texto={q.error?.message ?? 'Inténtalo de nuevo.'} accion={<Button size="sm" onClick={() => q.refetch()}>Reintentar</Button>} />
       </div>
     )
@@ -165,6 +210,7 @@ export function RecurringPage() {
   return (
     <div data-module="finanzas">
       {cabecera}
+      {pestanas}
       <Card titulo="Cada mes" subtitulo="Equivalente mensual de lo activo">
         <dl className="auto-grid">
           <div>
