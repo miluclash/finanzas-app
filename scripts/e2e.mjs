@@ -1,17 +1,29 @@
-// Prueba de extremo a extremo sobre la app compilada: alta, búsqueda, edición y recálculo.
-// Uso: FINANZAS_DATA_DIR=<copia de datos> xvfb-run node scripts/e2e.mjs <carpeta-capturas>
+// Prueba de extremo a extremo sobre la app compilada (F7).
+// Finanzas: alta, búsqueda, edición, transferencia y recálculo. Después: importar Hevy (con vista previa y sin
+// duplicar), crear un gráfico en un panel, aviso al salir de un panel editando, y el asistente contra el
+// Ollama falso (scripts/ollama-falso.mjs): pasos visibles, propuesta, confirmar y comprobar que se escribió.
+//
+// Uso (Windows; en Linux sin pantalla, anteponer `xvfb-run`):
+//   npm run build
+//   FINANZAS_DATA_DIR=<carpeta de datos de prueba NUEVA> npm run e2e [-- <carpeta-capturas>]
+// Escribe en esa base (movimientos, sesiones, un gráfico, un objetivo): usa una carpeta desechable, nunca los
+// datos reales. Las capturas van a <carpeta-capturas> (por defecto test-output/e2e, ignorada por git).
 import { _electron as electron } from 'playwright-core'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { exigirDatosDePrueba } from './datos-prueba.mjs'
+import { iniciarOllamaFalso } from './ollama-falso.mjs'
 
 exigirDatosDePrueba('e2e')
 const require = createRequire(import.meta.url)
+const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const FIXTURE_HEVY = path.join(RAIZ, 'tests', 'fixtures', 'hevy-ficticio-sesiones.csv')
 const out = process.argv[2] ?? 'test-output/e2e'
 fs.mkdirSync(out, { recursive: true })
-const app = await electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', '.'], env: { ...process.env } })
+const app = await electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', RAIZ], env: { ...process.env, FINANZAS_TEST_OPEN_FILE: FIXTURE_HEVY } })
 const win = await app.firstWindow()
 const errors = []
 win.on('pageerror', (e) => errors.push(String(e)))
@@ -95,6 +107,120 @@ await shot('05-panel-final')
 await win.evaluate(() => (window.location.hash = '#/finanzas/movimientos?vista=revision'))
 await win.waitForTimeout(800)
 await shot('06-revision')
+
+const llamar = (metodo, ...args) => win.evaluate(([m, a]) => window.finanzas.call(m, a), [metodo, args])
+const datos = async (metodo, ...args) => {
+  const r = await llamar(metodo, ...args)
+  assert.ok(r.ok, `${metodo}: ${r.error}`)
+  return r.data
+}
+const ir = async (hash) => {
+  await win.evaluate((h) => (window.location.hash = h), hash)
+  await win.waitForTimeout(500)
+}
+const paso = (t) => console.log('-', t)
+
+// 6) Importar Hevy: vista previa, confirmación, y una segunda vez sin duplicar
+paso('importar Hevy')
+const titulosHevy = ['Natación técnica', 'Core rápido', 'Torso A']
+const sesionesHevy = async () => (await datos('entreno:workouts.list', {})).filter((w) => titulosHevy.includes(w.title))
+const antesHevy = (await sesionesHevy()).length
+await ir('#/entreno/sesiones')
+const abrirImportar = async () => {
+  await win.getByRole('button', { name: 'Importar de Hevy' }).first().click()
+  await win.getByRole('button', { name: /Elegir archivo/ }).click() // el diálogo nativo se salta con FINANZAS_TEST_OPEN_FILE
+  await win.getByLabel('Resumen de la importación').waitFor()
+}
+await abrirImportar()
+await shot('07-hevy-vista-previa')
+await win.getByRole('button', { name: /^Importar \d+ sesion/ }).click()
+await dialogo().waitFor({ state: 'detached' })
+await win.waitForTimeout(800)
+const trasHevy = await sesionesHevy()
+assert.equal(trasHevy.length - antesHevy, titulosHevy.length, 'se importan las sesiones del archivo')
+for (const t of titulosHevy) assert.ok((await win.getByText(t, { exact: true }).count()) > 0, `«${t}» aparece en la lista de Sesiones`)
+await shot('08-hevy-sesiones')
+await abrirImportar()
+assert.ok(await win.getByRole('button', { name: 'Nada que importar' }).isDisabled(), 'al importar otra vez no hay nada que importar')
+await shot('09-hevy-segunda-vez')
+await win.getByRole('button', { name: 'Cancelar' }).click()
+await dialogo().waitFor({ state: 'detached' })
+assert.equal((await sesionesHevy()).length, trasHevy.length, 'la segunda importación no duplica')
+
+// 7) Constructor de gráficos: crear, guardar el panel y comprobar que sigue al recargar
+paso('gráfico en un panel')
+const TITULO_GRAFICO = 'Gráfico e2e'
+await ir('#/finanzas')
+await win.getByRole('button', { name: 'Editar panel' }).click()
+await win.getByRole('button', { name: 'Añadir tarjeta' }).click()
+await win.getByRole('button', { name: 'Nuevo gráfico' }).click()
+await win.getByRole('dialog', { name: 'Nuevo gráfico' }).waitFor()
+await win.getByLabel('Título', { exact: true }).fill(TITULO_GRAFICO)
+await win.waitForTimeout(600)
+await shot('10-constructor')
+await win.getByRole('button', { name: 'Guardar gráfico' }).click()
+await win.getByRole('dialog', { name: 'Nuevo gráfico' }).waitFor({ state: 'detached' })
+await win.getByRole('button', { name: 'Hecho' }).click()
+await win.getByText('Panel guardado').waitFor()
+await win.reload()
+await win.waitForSelector('#disponible .kpi-num')
+await win.waitForTimeout(600)
+assert.ok((await win.getByText(TITULO_GRAFICO).count()) > 0, 'el gráfico sigue en el panel tras recargar')
+assert.ok((await datos('core:charts.list')).some((g) => g.title === TITULO_GRAFICO), 'el gráfico está guardado')
+await shot('11-grafico-en-panel')
+
+// 8) Aviso al salir de un panel editando con cambios
+paso('aviso al salir del panel')
+await win.getByRole('button', { name: 'Editar panel' }).click()
+await win.locator('[data-card-id]').first().locator('[data-accion="despues"]').click()
+await win.getByRole('link', { name: 'Movimientos' }).first().click()
+await win.getByText('¿Salir sin guardar el panel?').waitFor()
+await shot('12-aviso-salir')
+await win.getByRole('button', { name: 'Seguir editando' }).click()
+await win.getByText('¿Salir sin guardar el panel?').waitFor({ state: 'detached' })
+assert.ok(win.url().endsWith('#/finanzas'), 'Seguir editando se queda en el panel')
+assert.ok(await win.getByRole('region', { name: 'Edición del panel' }).isVisible(), 'sigue en modo editar')
+await win.getByRole('link', { name: 'Movimientos' }).first().click()
+await win.getByRole('button', { name: 'Descartar cambios' }).click()
+await win.waitForURL(/#\/finanzas\/movimientos/)
+
+// 9) Asistente contra el Ollama falso
+paso('asistente con Ollama falso')
+const falso = await iniciarOllamaFalso()
+try {
+  const ajustes = await datos('core:ai.settings.save', { enabled: true, baseUrl: falso.url, model: 'qwen3:8b', think: true })
+  assert.equal(ajustes.baseUrl, falso.url)
+  const estado = await datos('core:ai.status')
+  assert.equal(estado.state, 'ready', `el asistente está listo (${estado.message})`)
+  await ir('#/finanzas')
+  await win.getByRole('button', { name: 'Abrir el asistente' }).click()
+  const caja = win.getByPlaceholder('Escribe tu pregunta')
+  await caja.fill('¿Cuánto he gastado este mes?')
+  await win.getByRole('button', { name: 'Enviar', exact: true }).click()
+  await win.getByLabel('Pasos del asistente').first().waitFor()
+  await win.getByText(/He usado finanzas_resumen_mes/).waitFor()
+  await shot('13-asistente-lectura')
+
+  const objetivosAntes = (await datos('finanzas:goals.list')).length
+  await caja.fill('Crea un objetivo de ahorro llamado Viaje e2e de 500 euros')
+  await win.getByRole('button', { name: 'Enviar', exact: true }).click()
+  await win.getByRole('button', { name: 'Confirmar', exact: true }).waitFor({ timeout: 30_000 })
+  await shot('14-asistente-propuesta')
+  assert.equal((await datos('finanzas:goals.list')).length, objetivosAntes, 'una propuesta sin confirmar no escribe nada')
+  await win.getByRole('button', { name: 'Confirmar', exact: true }).click()
+  await win.waitForTimeout(1200)
+  const objetivos = await datos('finanzas:goals.list')
+  assert.equal(objetivos.length, objetivosAntes + 1, 'al confirmar se escribe el objetivo')
+  assert.ok(objetivos.some((o) => o.goal.name === 'Viaje e2e' && o.goal.targetCents === 50000), 'el objetivo tiene el nombre y el importe pedidos')
+  await shot('15-asistente-confirmada')
+
+  const chats = falso.peticiones
+  assert.ok(chats.length >= 4, 'el modelo falso recibió las peticiones de los dos turnos')
+  assert.ok(chats.every((c) => c.think === true && c.keep_alive), 'se manda think y keep_alive')
+  assert.ok(!chats[0].herramientas.some((n) => n.startsWith('entreno_')), 'una pregunta de dinero no lleva herramientas de Entreno')
+} finally {
+  await falso.cerrar()
+}
 
 console.log('ERRORES', JSON.stringify(errors))
 assert.equal(errors.length, 0, 'sin errores en la consola')

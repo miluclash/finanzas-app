@@ -16,6 +16,7 @@
     "test:watch": "vitest",
     "golden:update": "node scripts/golden-update.mjs",
     "golden:capture": "node scripts/golden-capture.mjs",
+    "e2e": "node scripts/e2e.mjs",
     "ai:bateria": "node scripts/ai-bateria.mjs",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "maquetas": "vite --config design/maquetas/vite.config.ts",
