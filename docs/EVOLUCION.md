@@ -17,7 +17,7 @@ El nombre sigue siendo "Finanzas" hasta el parche de cambio de nombre (ver `docs
 |---|---|
 | Registro de entrenos | Siempre en Hevy. A la app llegan con la exportación de Hevy (Perfil → Ajustes → Export & Import Data → Export Workouts) |
 | Estructura de datos de entreno | Igual que la exportación de Hevy, con columnas extra para lo que Hevy no guarda |
-| Natación | Sin tiempos. Se guarda qué ejercicios se hicieron (y distancia si la hay) |
+| Natación | Sin tiempos. Se guarda qué ejercicios se hicieron (y distancia si la hay). Desde F7, cada serie lleva también fase (calentamiento, principal, vuelta a la calma), descanso y notas; los estilos son ejercicios del catálogo con categoría natación |
 | Peso corporal y nutrición | Fuera de la v1. Puerta abierta a un módulo "Nutrición" en el futuro |
 | IA | Solo local con Ollama desde el principio. Sin API de Anthropic ni OpenAI. Conectar el modelo local con Claude Desktop (MCP) se estudiará en un parche futuro |
 | Servidor MCP actual | Congelado hasta F6, donde se eliminó (lo sustituye el asistente local) |
@@ -123,7 +123,7 @@ Añadir un módulo nuevo = crear su carpeta y registrarlo. El núcleo no conoce 
   - Arrastre con @dnd-kit, ratón y teclado; marca el hueco y reordena al soltar.
   - Los gráficos solo se editan o borran en modo editar.
 - **Decisiones de Michael en F5**: los paneles por defecto van a mitades y tercios (los antiguos 7/5 y 5/4/3 ya no existen), el arrastre no recoloca en vivo, no hay lápiz fuera del modo editar y el presupuesto siempre se dibuja discontinuo.
-- **Pendiente**: al salir de la página en modo edición se descartan los cambios con un aviso, sin confirmar antes (el `HashRouter` actual no permite `useBlocker`). Exportar o importar paneles queda fuera.
+- **Pendiente**: exportar o importar paneles queda fuera. Lo de confirmar antes de salir de un panel en modo editar se resolvió en F7 (§3.9).
 
 ### 3.8 Cómo quedó tras F6 (decisiones de implementación)
 
@@ -162,6 +162,58 @@ Añadir un módulo nuevo = crear su carpeta y registrarlo. El núcleo no conoce 
   - El texto del asistente se pinta sin `dangerouslySetInnerHTML`.
 - **MCP eliminado**: `src/mcp/`, `scripts/build-mcp.mjs`, el script `mcp`, `@modelcontextprotocol/sdk`, `esbuild` (solo lo usaba el MCP), `out/mcp` del empaquetado y `finanzas:mcp.config`.
 - **Pendiente**: comprobar con el modelo real que `qwen3:8b` elige bien entre 40 herramientas. Si no, la opción es ofrecerle solo las del módulo de la pregunta.
+
+### 3.9 Cómo quedó tras F7 (decisiones de implementación)
+
+- **Decisiones de Michael (06/12/2026)**:
+  - El modelo por defecto sigue siendo `qwen3:8b`.
+  - La 1.0.0 se prepara solo cuando la pida.
+  - Las alertas en el móvil van en una fase propia (§10).
+  - El README es una guía completa sin capturas.
+  - El e2e cubre toda la app y se lanza a mano (no en CI).
+  - Se acepta que el dorado cambie de versión del esquema por la migración de atajos.
+- **Contrato** (etapa 0): eventos `thinking`, `loading` y pasos de herramienta en `ai-types.ts`; `src/shared/modules/finanzas/shortcuts-types.ts`; `SwimPhase`, `phase` y `restSeconds` en las series; objetivos de natación en las rutinas.
+- **Atajos de Finanzas**:
+  - **Tablas**: `fin_shortcuts` y `fin_shortcut_keywords` (migración 2 de Finanzas, prefijo `fin_` para lo nuevo de Finanzas). Las palabras clave son únicas normalizadas (sin acentos, minúsculas, espacios colapsados) y los ids, `ATJ001`….
+  - **Servicio**: `src/main/modules/finanzas/shortcuts.ts`, con `shortcuts.*` y `tx.suggestGrouped`. `tx.suggest` no cambia, porque lo cubre el dorado.
+  - **Unificar**: vuelve a calcular las coincidencias dentro de la operación de la cola y solo cambia descripción, comercio y `updated_at`. Deja una auditoría por movimiento y otra de resumen.
+  - **Datos relacionados**:
+    - Los atajos van en las exportaciones (JSON, Excel y CSV) y en el restaurado; `wipeData` los vacía.
+    - `deleteCategory` con destino y `mergeSubcategories` los pasan a la de destino.
+  - **Autorrelleno** (solo en movimientos nuevos):
+    - Las sugerencias del historial no tocan el importe.
+    - Un atajo lo rellena solo si está vacío o en 0.
+    - Guardar espera a que se aplique la palabra clave.
+- **Running**:
+  - El modo carrera (distancia sin unidad = km; distancia, tiempo y velocidad que se completan entre sí; ritmo) solo se activa en sesiones `RUN` con medida `DISTANCE_DURATION`. El resto de ejercicios de distancia funcionan como antes.
+  - Solo se guardan distancia y tiempo. La lógica pura está en `src/shared/modules/entreno/pace.ts`.
+  - Métrica `entreno.carrera-velocidad` (`ratio` Σkm/Σh). Por ahora no hay métrica de ritmo.
+- **Natación**:
+  - `swim.ts` tiene `expandRepeats` («3 × 400 m») y `groupByPhase`. `routineDraft.ts` hace «Rellenar con la rutina».
+  - Métricas `entreno.natacion-metros-estilo` y `entreno.natacion-metros-fase` (agrupación `swimPhase`).
+  - La fase de calentamiento de natación no es una serie `warmup`: sus metros cuentan.
+  - Tope de 1000 km en la distancia manual y de rutina.
+- **Asistente**:
+  - **Pasos visibles**: `/api/ps` antes de cada respuesta sirve para avisar del arranque en frío; se emiten `thinking` y los pasos con su resumen. `keep_alive` está en `core_settings` (`ai.keepAlive`).
+  - **Fechas**: `resolveDateArgs` (`src/main/core/ai/fechas.ts`) traduce «hoy», «mañana», días de la semana (los de la semana en curso), DD/MM/AAAA… antes de validar cualquier herramienta. El prompt prohíbe pedir la fecha.
+  - **Herramienta nueva `entreno_dia`**: solo lectura.
+  - **Filtro por módulo** (`toolFilter.ts`): por raíces de palabras y por las herramientas de los turnos anteriores; las `core_*` van siempre. Si el modelo pide una herramienta que no se envió, se ejecuta y desde ese paso se envían todas. Si el primer paso con alcance reducido acaba sin herramientas, se repite con todas.
+  - **Contexto** (`contextBudget.ts`): presupuesto de `num_ctx` menos sistema, herramientas y reserva, con tokens estimados (3 caracteres/token, calibrado con `prompt_eval_count` dentro de límites).
+  - **Batería** `npm run ai:bateria`: 21 preguntas contra el Ollama real con datos sintéticos.
+- **Interfaz**:
+  - **Router de datos** (`createHashRouter` con una ruta comodín y las rutas en `App`) y `useBlocker` en `PanelEditable`.
+  - **`Popover`**: se recoloca dentro de la zona visible (arreglo del domingo cortado).
+  - **Pantallas**: pestaña Atajos en Recurrentes, modo carrera y natación en `SesionEditor` y detalle por fases.
+- **e2e**:
+  - `npm run e2e` (`scripts/e2e.mjs`) prepara sola su base sintética en `FINANZAS_DATA_DIR` y solo borra la suya, marcada con `.e2e-datos`.
+  - Ollama falso en `scripts/ollama-falso.mjs`.
+- **Dorado**: regenerado con permiso de Michael sobre la misma copia congelada y las mismas fechas. Solo cambian `exportJsonObject.schemaVersion` y las dos tablas de atajos, vacías. La línea base de F0 está en `%APPDATA%\Finanzas-golden-F0`.
+- **Pendiente**:
+  - Ejecutar `npm run ai:bateria` con el modelo de Michael y decidir según el resultado.
+  - Exportar o importar paneles.
+  - Ritmo (min/km) como métrica de gráfico.
+  - Que la carrera cuente también los ejercicios de cardio de otras sesiones.
+  - Hevy deja los ejercicios de natación sin categoría: hay que clasificarlos en Ejercicios para que salgan por estilo.
 
 ## 4. Modelo de datos de Entreno
 
@@ -222,6 +274,12 @@ Las columnas de Hevy se guardan con **el mismo nombre** en dos tablas: lo que es
 | `trn_settings` | Parámetros de métricas editables (fórmula de e1RM, qué tipos de serie cuentan, inicio de semana) |
 
 Natación: una sesión `SWIM` con sus ejercicios como series (repeticiones = número de largos o series, distancia opcional). Si viene de Hevy, se importa igual; si no, se apunta a mano en la app.
+
+Desde F7 (migración 2007):
+- **Series**: `trn_sets.phase` (`WARMUP`, `MAIN` o `COOLDOWN`) y `trn_sets.rest_seconds`, en NULL en lo importado de Hevy.
+- **Formato**: cada repetición es una fila con sus metros en `distance_km`, el estilo es el ejercicio y el patrón («75 normal + 25 rápido») va en las notas.
+- **Rutinas**: `trn_routine_items` gana `target_distance_km`, `target_rest_seconds` y `phase`.
+- `trn_v_hevy` no cambia.
 
 ## 5. Importación y exportación
 
@@ -291,6 +349,7 @@ Cada fase es una rama y un PR. Versiones internas 0.6 → 0.9; la 1.0.0 cierra l
 | F6 IA local | `LlmProvider`, Ollama, herramientas, propuestas con confirmación, sugerencias. Eliminar `src/mcp/` y su script | ia-local | Funciona con Ollama encendido y la app no falla con Ollama apagado |
 | F7 Cierre | Prueba de extremo a extremo, revisión completa, README, 1.0.0 | tests, revisor | Michael da el visto bueno y pide publicar |
 | Parche 1.0.x | Cambio de nombre siguiendo `docs/NOMBRE_APP.md` | registro-nombre | Datos migrados y app actualizada sin perder nada |
+| Fase futura | Alertas y recordatorios en el móvil, con respuestas (p. ej. «añadir saldo a Trade Republic»). Necesita un canal externo, lo que choca con «todo en local»: el canal y qué datos salen del equipo se deciden en su propio plan (decisión de Michael, 06/12/2026) | por decidir | Después de la 1.0 y del cambio de nombre |
 
 ## 11. Equipo de agentes
 
@@ -313,20 +372,16 @@ La sesión principal (orquestador) va con **Opus 5.5** (desde F2; en F0 y F1 fue
 
 ## 12. Pendiente de Michael
 
-- Instalar Ollama y descargar el modelo (`ollama pull qwen3:8b`) para probar F6 en Windows.
+- Probar F7 en Windows y ejecutar `npm run ai:bateria` con su modelo (con `FINANZAS_DATA_DIR` de prueba) para ver si el modelo elige bien las herramientas.
+- Clasificar en Ejercicios los ejercicios de natación que vengan de Hevy (categoría Natación) y, si su ejercicio de running está como «Peso y reps», cambiarlo a «Distancia y tiempo».
 
-## 13. Estado (28/11/2026)
+## 13. Estado (06/12/2026)
 
 - **Hechas**:
-  - F0 a F5 en `main`. **Publicada la 0.6.0**, que Michael ya usa con sus datos reales.
-  - F6 IA local en la rama `evolucion/f6-ia-local`, pendiente de que Michael la pruebe en Windows con Ollama y haga el merge (§3.8).
-- **Siguiente: F7 cierre** (fila F7 de §10), con `tests` y `revisor`:
-  - prueba de extremo a extremo;
-  - revisión completa;
-  - README;
-  - versión 1.0.0 cuando Michael la pida.
-- **Qué hay para F7**:
-  - No hay tests de componentes en la interfaz. La prueba de extremo a extremo de F6 se hizo con un Ollama falso (un script de Node fuera del repo que imita `/api/tags` y `/api/chat` en NDJSON) y datos sintéticos con `FINANZAS_DATA_DIR`. Es un buen punto de partida para la de F7.
-  - Si el modelo real no elige bien entre las 40 herramientas, ver el pendiente de §3.8.
-  - Pendientes de fases anteriores: §3.6 y §3.7.
-- **Después**: el parche de cambio de nombre (`docs/NOMBRE_APP.md`).
+  - F0 a F6 en `main`. **Publicada la 0.7.0** (con el asistente local).
+  - F7 cierre en la rama `evolucion/f7-cierre` (§3.9), pendiente de que Michael la pruebe en Windows y haga el merge.
+- **Siguiente**:
+  - Versión **1.0.0** cuando Michael la pida (rama `version/1.0.0`).
+  - Después, el parche de cambio de nombre (`docs/NOMBRE_APP.md`).
+  - Más adelante, la fase de alertas en el móvil (§10).
+- **Qué queda abierto**: los pendientes de §3.9 y `docs/PROBLEMAS.md`.

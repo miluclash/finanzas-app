@@ -6,7 +6,7 @@ Registro de incidencias encontradas al usar la app: qué pasó, cómo se diagnos
 
 ## Rendimiento del modelo local (04/12/2026)
 
-**Estado:** mitigado, con tareas pendientes. Rama de depuración `depuration/depuracion-respuestas-ollama`.
+**Estado:** casi todo resuelto en F7; queda medir los tiempos con `npm run ai:bateria`.
 
 ### Contexto
 
@@ -62,12 +62,12 @@ Comprobado con `ollama ps`: la columna `UNTIL` marcaba 9 minutos y luego 7.
 
 ### Pendiente
 
-- [ ] Enviar solo las herramientas relevantes (p. ej. las de Finanzas o las de Entreno, según la pregunta). Ya estaba apuntado en `docs/EVOLUCION.md` §3.8.
-- [ ] Vigilar el límite de contexto en conversaciones largas: la prueba llegó a 7 086 de 12 288 tokens.
-- [ ] Averiguar por qué las peticiones 3.ª y 4.ª tardaron 4–5 s en procesar el prompt a pesar de la caché.
-- [ ] Averiguar por qué el modelo pidió la fecha si ya está en el prompt de sistema.
-- [ ] Quitar los `console.log` de depuración de `ollama.ts` (número de herramientas y caracteres, y cada línea NDJSON con su hora).
-- [ ] Decidir si `keep_alive` debe poder cambiarse desde Ajustes › Asistente (regla 9: lo configurable se edita desde la app). Hoy está fijo en el código.
+- [x] Enviar solo las herramientas relevantes: hecho en F7 (`toolFilter.ts`, con reintento con todas si el primer paso no usa ninguna).
+- [x] Vigilar el límite de contexto: hecho en F7 (`contextBudget.ts`, historial recortado por tokens estimados).
+- [ ] Averiguar por qué las peticiones 3.ª y 4.ª tardaron 4–5 s en procesar el prompt a pesar de la caché. Con menos herramientas por petición (F7) debería bajar: medir con `npm run ai:bateria`.
+- [x] El modelo pedía la fecha porque las herramientas exigían AAAA-MM-DD: en F7 aceptan «hoy», «mañana», días de la semana…, sin fecha usan hoy y el prompt prohíbe pedirla. Hay herramienta `entreno_dia`.
+- [x] Quitar los `console.log` de depuración de `ollama.ts`: hecho en F7.
+- [x] `keep_alive` editable: Ajustes › Asistente › Mantener el modelo cargado (F7).
 
 ### Conceptos
 

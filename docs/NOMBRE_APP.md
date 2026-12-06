@@ -4,7 +4,7 @@ Inventario de todos los sitios donde aparece "Finanzas" / "finanzas" como **nomb
 
 Lo mantiene el agente `registro-nombre`. Regla: si una tarea añade un sitio nuevo con el nombre de la app, se apunta aquí en el mismo PR.
 
-Última revisión: F6 IA local (28/11/2026), commit `0203804` (rama `evolucion/f6-ia-local`). Se eliminó el servidor MCP.
+Última revisión: F7 cierre (06/12/2026), versión 0.7.0, commit `65651dd` (rama `evolucion/f7-cierre`). Se añadieron los scripts de prueba `e2e`, `ai-bateria` y `datos-prueba`, y el README reescrito. Antes: F6 IA local (28/11/2026), commit `0203804`.
 
 ## Cómo regenerar el inventario
 
@@ -33,10 +33,10 @@ Después hay que separar a mano lo que es nombre de la app de lo que es el módu
 
 | Variable | Dónde |
 |---|---|
-| `FINANZAS_DATA_DIR` | `src/main/index.ts` (23), `src/main/core/updater.ts` (43), `scripts/e2e.mjs` (2), `scripts/screenshots.mjs` (5 y 37), `scripts/golden-capture.mjs` (6, 23 y 66), `tests/core/reglas.test.ts` (133-134: fija qué archivos la leen), `CLAUDE.md` (19), `README.md` (42 y 87) |
-| `FINANZAS_DATOS_PRUEBA_DIR` | `tests/datos-prueba.local.test.ts` (4 y 13, comentarios en 3-5; nueva en F2). Solo para el test de datos de prueba |
-| `FINANZAS_TEST_OPEN_FILE` | `src/main/index.ts` (75) |
-| `FINANZAS_GOLDEN_DIR` | `tests/golden-finanzas.local.test.ts` (5 y 17), `scripts/golden-capture.mjs` (6, 24 y 100), `CLAUDE.md` (24), `docs/CHANGELOG.md` (11) |
+| `FINANZAS_DATA_DIR` | `src/main/index.ts` (23), `src/main/core/updater.ts` (43), `scripts/e2e.mjs` (2, 8, 31), `scripts/ai-bateria.mjs` (15, 17, 196), `scripts/datos-prueba.mjs` (20-29), `scripts/screenshots.mjs` (5 y 37), `scripts/golden-capture.mjs` (6, 23 y 66), `tests/core/reglas.test.ts` (126-127: fija qué archivos la leen), `CLAUDE.md` (19), `README.md` (167-168, 172) |
+| `FINANZAS_DATOS_PRUEBA_DIR` | `tests/datos-prueba.local.test.ts` (4 y 13, comentarios en 3-5; nueva en F2), `scripts/e2e.mjs` (44: la pasa a la prueba de datos de prueba). Solo para el test de datos de prueba y el e2e |
+| `FINANZAS_TEST_OPEN_FILE` | `src/main/index.ts` (75), `scripts/e2e.mjs` (54 y 160 comentario). Nueva en F7 (e2e): salta el diálogo nativo de abrir archivo |
+| `FINANZAS_GOLDEN_DIR` | `tests/golden-finanzas.local.test.ts` (5 y 17), `scripts/golden-capture.mjs` (6, 24 y 100), `scripts/datos-prueba.mjs` (26: lista de carpetas prohibidas), `CLAUDE.md` (24), `docs/CHANGELOG.md` (11) |
 | `FINANZAS_GOLDEN_UPDATE` | `tests/golden-finanzas.local.test.ts` (22), `scripts/golden-capture.mjs` (100) (variable interna: `1` = modo captura) |
 | `FINANZAS_HEVY_FILE` | `tests/hevy-real.local.test.ts` (1-2 comentarios, 13). Nueva en F3. Solo para la prueba con el CSV real de Hevy, que nunca va al repo |
 
@@ -51,7 +51,7 @@ Después hay que separar a mano lo que es nombre de la app de lo que es el módu
 | `src/renderer/src/core/shell/Sidebar.tsx` | Cabecera de la barra lateral: texto «Finanzas» (línea 64, visible con la barra desplegada). Antes estaba en `src/renderer/src/components/Layout.tsx` (línea 60) |
 | `src/renderer/src/modules/finanzas/Welcome.tsx` | Pantalla de bienvenida: título `<h1>Finanzas</h1>` (línea 23). Antes estaba en `src/renderer/src/pages/Welcome.tsx` (línea 18). Vive en la carpeta del módulo, pero el texto es el nombre de la app |
 | `.github/workflows/build.yml` | Nombre del artefacto (46), título de la release (53), texto de la release (61-62) |
-| `README.md` | Título (1), instrucciones de descarga (10), rutas de datos y copias (22-23 y 25) |
+| `README.md` | Título (1), instrucciones de descarga (21), rutas de datos y copias (132-133 y 140, reescrito en F7), ruta de la carpeta dorada (177) |
 | `docs/ESPECIFICACION.md` | Ruta de datos (34) |
 | `design/maquetas/index.html` | `<title>Finanzas · maquetas de diseño</title>` (línea 6). Solo maquetas de diseño, no se distribuyen |
 | `design/maquetas/src/pantallas/Sistema.tsx` | Texto «Finanzas · tokens.css» en la pantalla de sistema de la maqueta (línea 31). Solo maquetas |
@@ -72,9 +72,10 @@ Después hay que separar a mano lo que es nombre de la app de lo que es el módu
 | `.claude/agents/arquitecto-datos.md` | Línea 8: «app Finanzas» (el resto de agentes solo nombra el módulo) |
 | `CLAUDE.md`, `docs/EVOLUCION.md`, `docs/PROMPT_ARRANQUE.md`, `docs/CHANGELOG.md` | Documentación: título, carpeta de datos, variables y regla del nombre. Solo documentación |
 | `.gitignore` | Patrón `Finanzas-golden/` (línea 22; carpeta de la línea base del test dorado, fuera del repo) |
+| `scripts/e2e.mjs`, `scripts/ai-bateria.mjs`, `scripts/datos-prueba.mjs` | Scripts de prueba. Comentarios y comprobaciones que nombran `%APPDATA%\Finanzas` (e2e línea 11; datos-prueba líneas 3 y 26: se niegan a usar esa carpeta) y la base `finanzas.sqlite` de prueba (e2e líneas 33-39). Solo scripts, no se distribuyen |
 | `tests/persistence.test.ts`, `tests/core/registro.test.ts`, `tests/core/restaurar.test.ts`, `tests/core/arranque.test.ts`, `tests/core/writeQueue*.test.ts` | Nombres de carpetas temporales `finanzas-*` y del archivo `finanzas.sqlite` en tests |
 | `tests/golden/sintetico.golden.json` | `"app": "finanzas-app"` en la instantánea sintética (línea 7138). Si cambia el identificador, regenerar con `npm run golden:update` y explicarlo en el PR |
-| `src/main/modules/entreno/exports.ts` | `ENTRENO_JSON_APP = 'finanzas-entreno'` (línea 16; comentario en 15). Marca de las exportaciones JSON de Entreno, que se valida al restaurar. Nuevo en F3. Cambiarlo impide restaurar exportaciones antiguas, salvo que se acepten los dos valores. Su comentario menciona `finanzas-app` (el de Finanzas) |
+| `src/main/modules/entreno/exports.ts` | `ENTRENO_JSON_APP = 'finanzas-entreno'` (línea 17; comentario en 16). Marca de las exportaciones JSON de Entreno, que se valida al restaurar. Nuevo en F3. Cambiarlo impide restaurar exportaciones antiguas, salvo que se acepten los dos valores. Su comentario menciona `finanzas-app` (el de Finanzas) |
 | `tests/entreno/importacion.test.ts` | `app: 'finanzas-entreno'` y `app: 'finanzas-app'` en JSON de prueba (líneas 260-262 y 285), y carpeta temporal `finanzas-hevy-test-` (14). Nuevo en F3 |
 | `tests/entreno/cola-copias-borrado.test.ts`, `tests/entreno/migraciones.test.ts` | Carpetas temporales `finanzas-f3-huecos-` (14) y `finanzas-entreno-` (19), y archivo `finanzas.sqlite` en tests. Nuevo en F3 |
 | `tests/core/migracion-datos-arranque.test.ts`, `tests/entreno/migracion-2006.test.ts`, `tests/entreno/planificacion.test.ts`, `tests/entreno/bloques-objetivos.test.ts` | Carpetas temporales `finanzas-mig-datos-`, `finanzas-2006-`, `finanzas-plan-` y `finanzas-f4-` (en `os.tmpdir()`), y archivo `finanzas.sqlite` en tests. Nuevo en F4 |
