@@ -75,14 +75,14 @@ async function baseAnterior(file: string): Promise<void> {
 
 describe('migraciones de entreno', () => {
   it('las versiones están en el rango de entreno, en orden y sin reconstruir tablas', () => {
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([2001, 2002, 2003, 2004, 2005, 2006])
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([2001, 2002, 2003, 2004, 2005, 2006, 2007])
     for (const m of MIGRATIONS) {
       expect(m.up).not.toMatch(/\bDROP\s+TABLE\b/i)
       // ALTER TABLE solo para añadir columnas (nada de RENAME ni DROP COLUMN).
       for (const alter of m.up.matchAll(/\bALTER\s+TABLE\s+\w+\s+(\w+)/gi)) expect(alter[1].toUpperCase()).toBe('ADD')
       expect(m.up).not.toMatch(/PRAGMA/i)
     }
-    expect(createAppRegistry().migrations.map((m) => m.version)).toEqual([1, 1001, 1002, 1003, 1004, 2001, 2002, 2003, 2004, 2005, 2006])
+    expect(createAppRegistry().migrations.map((m) => m.version)).toEqual([1, 2, 1001, 1002, 1003, 1004, 2001, 2002, 2003, 2004, 2005, 2006, 2007])
   })
 
   it('base vacía: crea las tablas, la vista y los datos iniciales', async () => {
@@ -90,7 +90,7 @@ describe('migraciones de entreno', () => {
     expect(objetos(db, 'table').filter((t) => t.startsWith('trn_'))).toEqual(TABLAS_TRN)
     expect(objetos(db, 'view')).toEqual(['trn_v_hevy'])
     expect(db.all('SELECT version FROM schema_migrations WHERE version >= 2000 ORDER BY version')).toEqual(
-      [2001, 2002, 2003, 2004, 2005, 2006].map((version) => ({ version }))
+      [2001, 2002, 2003, 2004, 2005, 2006, 2007].map((version) => ({ version }))
     )
     expect(db.all<{ name: string }>('SELECT name FROM trn_muscle_groups ORDER BY sort_order').map((r) => r.name)).toEqual([
       'Pecho',

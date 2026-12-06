@@ -201,6 +201,8 @@ export function deleteCategory(s: AppState, id: string, reassignTo?: string | nu
         const now = s.now()
         s.db.run('UPDATE transactions SET category_id = ?, subcategory_id = NULL, updated_at = ? WHERE category_id = ?', [reassignTo, now, id])
         s.db.run('UPDATE recurring_rules SET category_id = ? WHERE category_id = ?', [reassignTo, id])
+        // F7: los atajos pasan con los movimientos (sin subcategoría, igual que ellos).
+        s.db.run('UPDATE fin_shortcuts SET category_id = ?, subcategory_id = NULL, updated_at = ? WHERE category_id = ?', [reassignTo, now, id])
       }
       s.db.run('DELETE FROM budgets WHERE category_id = ?', [id])
       const before = s.snap().categories.find((c) => c.id === id)
@@ -243,6 +245,8 @@ export function mergeSubcategories(s: AppState, fromId: string, intoId: string):
   s.db.tx(() => {
     moved = s.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM transactions WHERE subcategory_id = ?', [fromId])!.n
     s.db.run('UPDATE transactions SET subcategory_id = ?, category_id = ? WHERE subcategory_id = ?', [intoId, into.categoryId, fromId])
+    // F7: los atajos de la subcategoría fusionada pasan a la de destino.
+    s.db.run('UPDATE fin_shortcuts SET subcategory_id = ?, category_id = ?, updated_at = ? WHERE subcategory_id = ?', [intoId, into.categoryId, s.now(), fromId])
     s.db.run('DELETE FROM subcategories WHERE id = ?', [fromId])
     audit(s.db, 'subcategories', fromId, 'merge', `${from.name} → ${into.name} (${moved} movimientos)`, from, into)
   })

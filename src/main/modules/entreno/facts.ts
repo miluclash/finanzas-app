@@ -15,6 +15,7 @@ import type {
   SavedWeekFact,
   SetFact,
   SetType,
+  SwimPhase,
   WorkoutFact,
   WorkoutKind,
   WorkoutSource
@@ -90,9 +91,11 @@ export function setFacts(db: Db, range?: FactsRange): SetFact[] {
       distance_km: number | null
       duration_seconds: number | null
       rpe: number | null
+      phase: SwimPhase | null
+      rest_seconds: number | null
     }>(
       `SELECT s.id, s.workout_id, s.exercise_id, s.exercise_order, s.set_index, s.set_type, s.weight_kg, s.reps, s.distance_km,
-              s.duration_seconds, s.rpe
+              s.duration_seconds, s.rpe, s.phase, s.rest_seconds
        FROM trn_sets s JOIN trn_workouts w ON w.id = s.workout_id ${w.sql}
        ORDER BY w.start_time, w.id, s.exercise_order, s.set_index`,
       w.params
@@ -108,9 +111,8 @@ export function setFacts(db: Db, range?: FactsRange): SetFact[] {
       reps: r.reps,
       distanceKm: r.distance_km,
       durationSeconds: r.duration_seconds,
-      // F7 etapa 0: provisional hasta la migración de `phase` y `rest_seconds` (etapa 1B)
-      phase: null,
-      restSeconds: null,
+      phase: r.phase,
+      restSeconds: r.rest_seconds,
       rpe: r.rpe
     }))
 }

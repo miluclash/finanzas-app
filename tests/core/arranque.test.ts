@@ -77,6 +77,8 @@ const ESCRITURA = [
   'inv.saveBlock', 'inv.deleteBlock', 'inv.saveInstrument', 'inv.deleteInstrument',
   'inv.saveOp', 'inv.deleteOp', 'inv.savePrice', 'inv.deletePrice',
   'import.apply', 'tr.apply',
+  // F7: atajos de movimiento
+  'shortcuts.save', 'shortcuts.delete', 'shortcuts.unifyApply',
   // Núcleo: el único handler del asistente que escribe sin argumentos (los demás rechazan antes de encolar).
   'ai.threads.deleteAll'
 ]
@@ -84,7 +86,9 @@ const ESCRITURA = [
 const LECTURA = [
   'catalog.get', 'accounts.list', 'tx.list', 'dashboard.get', 'alerts.get', 'monthly.summaries', 'networth.series',
   'budgets.report', 'recurring.list', 'goals.list', 'forecast.run', 'inv.overview', 'inv.plan', 'inv.ops',
-  'inv.prices', 'tx.reviewQueue', 'tx.suggest', 'tx.validate', 'tx.get', 'accounts.reconciliations', 'categories.usage'
+  'inv.prices', 'tx.reviewQueue', 'tx.suggest', 'tx.validate', 'tx.get', 'accounts.reconciliations', 'categories.usage',
+  // F7 (no los recoge el dorado, pero también son lecturas síncronas)
+  'tx.suggestGrouped', 'shortcuts.list', 'shortcuts.unifyPreview'
 ]
 
 describe('arranque sin archivos (dbPath y backupsDir a null)', () => {
@@ -175,6 +179,8 @@ describe('las lecturas siguen siendo síncronas', () => {
       'tx.list': [{}],
       'budgets.report': ['2026-10'],
       'tx.suggest': ['café'],
+      'tx.suggestGrouped': ['café'],
+      'shortcuts.unifyPreview': ['no-existe'],
       'tx.validate': [{ accountId: id, amountCents: -100, date: '2026-10-01', description: 'x', type: 'EXPENSE' }],
       'tx.get': ['no-existe'],
       'accounts.reconciliations': [id],

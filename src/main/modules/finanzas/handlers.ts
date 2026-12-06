@@ -22,6 +22,7 @@ import type {
   TxInput
 } from '@shared/modules/finanzas/schemas'
 import type { MonthKey, Settings, TxStatus } from '@shared/modules/finanzas/types'
+import type { TxShortcutInput, UnifyApplyInput } from '@shared/modules/finanzas/shortcuts-types'
 import type { TxDraft } from '@shared/modules/finanzas/validation'
 import { createBackup } from '../../core/backup'
 import type { DialogProvider } from '../../core/handlers'
@@ -34,6 +35,7 @@ import * as inv from './investments'
 import { planReport } from '@shared/modules/finanzas/investmentPlan'
 import * as planning from './planning'
 import type { AppState } from './state'
+import * as shortcuts from './shortcuts'
 import * as tx from './transactions'
 
 /** Finanzas no tiene datos del usuario (ni cuentas ni movimientos). */
@@ -79,6 +81,14 @@ export function createFinanzasHandlers(s: AppState, dialogs: DialogProvider) {
     'tx.dismissDuplicate': (a: string, b: string) => write('tx.dismissDuplicate', () => tx.dismissDuplicate(s, a, b)),
     'tx.reviewQueue': () => tx.reviewQueue(s),
     'tx.suggest': (text: string) => tx.suggestFromHistory(s, text),
+    'tx.suggestGrouped': (text: string) => shortcuts.suggestGrouped(s, text),
+
+    // Atajos de movimiento (F7)
+    'shortcuts.list': () => shortcuts.listShortcuts(s),
+    'shortcuts.save': (input: TxShortcutInput) => write('shortcuts.save', () => shortcuts.saveShortcut(s, input)),
+    'shortcuts.delete': (id: string) => write('shortcuts.delete', () => shortcuts.deleteShortcut(s, id)),
+    'shortcuts.unifyPreview': (shortcutId: string) => shortcuts.unifyPreview(s, shortcutId),
+    'shortcuts.unifyApply': (input: UnifyApplyInput) => write('shortcuts.unifyApply', () => shortcuts.unifyApply(s, input)),
 
     // Panel, control mensual, patrimonio
     'dashboard.get': (month?: MonthKey) => dashboardData(s.ctx(), month),

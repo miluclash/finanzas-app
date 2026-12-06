@@ -13,6 +13,7 @@ import { Db } from '../../src/main/core/db'
 import { UserError } from '../../src/main/core/errors'
 import { createRegistry, defineModule } from '../../src/main/core/registry'
 import { finanzasModule } from '../../src/main/modules/finanzas'
+import { MIGRATIONS as FIN_MIGRATIONS } from '../../src/main/modules/finanzas/migrations'
 import { AppState } from '../../src/main/modules/finanzas/state'
 import { account, escribir, memoryApp } from '../helpers'
 
@@ -197,7 +198,7 @@ describe('restaurar un .sqlite a medias', () => {
 
   it('(d) restauración correcta de una copia con una migración pendiente: se aplica y queda en disco', async () => {
     const dir = tmpDir()
-    // La copia solo tiene finanzas (migración 1); la app tiene además la 2000.
+    // La copia solo tiene finanzas (sus migraciones); la app tiene además la 2000.
     const origen = await memoryApp()
     account(origen, { name: 'De la copia' })
     const copiaPath = path.join(dir, 'copia.sqlite')
@@ -212,13 +213,13 @@ describe('restaurar un .sqlite a medias', () => {
     expect(ctx.queue.busy).toBe(false)
     expect(nombres(s)).toEqual(['De la copia'])
     const versiones = 'SELECT version FROM schema_migrations ORDER BY version'
-    expect(ctx.db.all(versiones)).toEqual([{ version: 1 }, { version: 2000 }])
+    expect(ctx.db.all(versiones)).toEqual([...FIN_MIGRATIONS.map((m) => ({ version: m.version })), { version: 2000 }])
     expect(ctx.db.get<{ n: number }>(auditoria('copia.sqlite'))!.n).toBe(1)
     ctx.db.close()
 
     // En disco: la copia migrada, con trn_a y la fila de auditoría; y al arrancar no hay nada pendiente.
     const r = await Db.open(file)
-    expect(r.all(versiones)).toEqual([{ version: 1 }, { version: 2000 }])
+    expect(r.all(versiones)).toEqual([...FIN_MIGRATIONS.map((m) => ({ version: m.version })), { version: 2000 }])
     expect(r.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'trn_a'")).toBeDefined()
     expect(r.get<{ n: number }>(auditoria('copia.sqlite'))!.n).toBe(1)
     expect(r.all<{ name: string }>('SELECT name FROM accounts').map((x) => x.name)).toEqual(['De la copia'])

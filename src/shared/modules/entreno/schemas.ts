@@ -13,6 +13,7 @@ import {
   KIND_RULE_FIELDS,
   MEASURE_TYPES,
   SET_TYPES,
+  SWIM_PHASES,
   WORKOUT_KINDS,
   WORKOUT_SOURCES
 } from './types'
@@ -41,6 +42,12 @@ const optNonNeg = z.number().min(0, 'No puede ser negativo').nullable().optional
 const optNumber = z.number().nullable().optional().transform((v) => v ?? null)
 const rpe = z.number().min(1, 'El RPE va de 1 a 10').max(10, 'El RPE va de 1 a 10')
 export const HyroxStationSchema = z.custom<HyroxStation>(isHyroxStation, 'Estación HYROX no válida')
+/** Fase de natación (F7). */
+const swimPhase = z
+  .enum(SWIM_PHASES, { error: 'Fase no válida: calentamiento, principal o vuelta a la calma' })
+  .nullable()
+  .optional()
+  .transform((v) => v ?? null)
 const effort = z.number().int().min(1, 'El esfuerzo va de 1 a 10').max(10, 'El esfuerzo va de 1 a 10')
 
 export const WorkoutFilterInput = z
@@ -74,7 +81,10 @@ const ManualSetSchema = z.object({
   distanceKm: optNonNeg,
   durationSeconds: optNonNegInt,
   rpe: rpe.nullable().optional().transform((v) => v ?? null),
-  notes: optText
+  notes: optText,
+  // F7: natación
+  phase: swimPhase,
+  restSeconds: optNonNegInt
 })
 
 const ManualExerciseSchema = z.object({
@@ -226,7 +236,11 @@ const RoutineItemSchema = z
     repsMin: z.number().int().positive().nullable().optional().transform((v) => v ?? null),
     repsMax: z.number().int().positive().nullable().optional().transform((v) => v ?? null),
     targetRpe: rpe.nullable().optional().transform((v) => v ?? null),
-    notes: optText
+    notes: optText,
+    // F7: objetivos de natación (y carrera)
+    targetDistanceKm: optNonNeg,
+    targetRestSeconds: optNonNegInt,
+    phase: swimPhase
   })
   .refine((i) => i.repsMin === null || i.repsMax === null || i.repsMin <= i.repsMax, {
     message: 'El mínimo de repeticiones no puede ser mayor que el máximo',

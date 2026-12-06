@@ -19,6 +19,11 @@ import { MIGRATIONS } from '../../src/main/modules/finanzas/migrations'
 import { AppState } from '../../src/main/modules/finanzas/state'
 import { account, memoryApp, tx } from '../helpers'
 
+/** Versiones de finanzas (1 = esquema inicial; desde F7 hay más) y la más alta. */
+const FIN_VERSIONS = MIGRATIONS.map((m) => m.version)
+const FIN_VERSION = Math.max(...FIN_VERSIONS)
+const versiones = (...v: number[]) => v.map((version) => ({ version }))
+
 const dirs: string[] = []
 function tmpDir(): string {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'finanzas-registro-'))
@@ -107,13 +112,13 @@ describe('migraciones', () => {
     expect(schemaVersion(db)).toBe(2000)
   })
 
-  it('base vacía con el registro de la app: esquema de finanzas, semilla y versión 1', async () => {
+  it('base vacía con el registro de la app: esquema de finanzas, semilla y su última versión', async () => {
     const s = await memoryApp()
-    expect(schemaVersion(s.db)).toBe(1)
-    expect(schemaVersion(s.db, MIGRATION_RANGES.finanzas)).toBe(1)
+    expect(schemaVersion(s.db)).toBe(FIN_VERSION)
+    expect(schemaVersion(s.db, MIGRATION_RANGES.finanzas)).toBe(FIN_VERSION)
     expect(tablas(s.db)).toEqual(expect.arrayContaining(['accounts', 'transactions', 'categories', 'audit_log', 'schema_migrations']))
     expect(s.snap().categories.length).toBeGreaterThan(0)
-    expect(exportJsonObject(s).schemaVersion).toBe(1)
+    expect(exportJsonObject(s).schemaVersion).toBe(FIN_VERSION)
   })
 
   it('base con datos de la versión anterior: no se vuelve a migrar ni a sembrar y los datos siguen', async () => {
@@ -127,7 +132,7 @@ describe('migraciones', () => {
     s1.db.close()
 
     const s2 = AppState.init(await Db.open(file), { dbPath: file, backupsDir: null })
-    expect(s2.db.all('SELECT version FROM schema_migrations')).toEqual([{ version: 1 }])
+    expect(s2.db.all('SELECT version FROM schema_migrations ORDER BY version')).toEqual(versiones(...FIN_VERSIONS))
     expect(s2.db.get<{ applied_at: string }>('SELECT applied_at FROM schema_migrations WHERE version = 1')).toEqual(aplicada)
     expect(s2.snap().categories.length).toBe(categorias)
     expect(s2.snap().accounts.map((x) => x.id)).toEqual([a.id])
@@ -144,11 +149,11 @@ describe('migraciones', () => {
     const registro = createRegistry([finanzasModule, moduloPrueba([{ version: 2000, name: 'prueba', up: 'CREATE TABLE trn_prueba (id INTEGER PRIMARY KEY);' }])])
     const ctx = createCoreContext(db, { dbPath: null, backupsDir: null }, registro)
     initCore(ctx)
-    expect(db.all('SELECT version FROM schema_migrations ORDER BY version')).toEqual([{ version: 1 }, { version: 2000 }])
-    expect(schemaVersion(db, MIGRATION_RANGES.finanzas)).toBe(1)
+    expect(db.all('SELECT version FROM schema_migrations ORDER BY version')).toEqual(versiones(...FIN_VERSIONS, 2000))
+    expect(schemaVersion(db, MIGRATION_RANGES.finanzas)).toBe(FIN_VERSION)
     expect(schemaVersion(db)).toBe(2000)
     expect(AppState.for(ctx).snap().accounts.map((x) => x.id)).toEqual([a.id])
-    expect(exportJsonObject(AppState.for(ctx)).schemaVersion).toBe(1)
+    expect(exportJsonObject(AppState.for(ctx)).schemaVersion).toBe(FIN_VERSION)
   })
 
   it('abrir una base que ya está al día no guarda nada (ni mtime ni contenido cambian)', async () => {
@@ -178,7 +183,7 @@ describe('migraciones', () => {
     expect(fs.existsSync(backups) ? fs.readdirSync(backups) : []).toEqual([])
     s.db.close()
     const r = await Db.open(file)
-    expect(schemaVersion(r)).toBe(1)
+    expect(schemaVersion(r)).toBe(FIN_VERSION)
     expect(r.get<{ n: number }>('SELECT COUNT(*) AS n FROM categories')!.n).toBeGreaterThan(0)
     r.close()
   })
@@ -205,14 +210,14 @@ describe('migraciones', () => {
     expect(copias[0]).toMatch(/^finanzas-\d{8}-\d{6}-antes-de-migrar\.sqlite$/)
     // La copia es el estado de antes de migrar.
     const copia = await Db.open(path.join(backups, copias[0]))
-    expect(copia.all('SELECT version FROM schema_migrations')).toEqual([{ version: 1 }])
+    expect(copia.all('SELECT version FROM schema_migrations ORDER BY version')).toEqual(versiones(...FIN_VERSIONS))
     expect(tablas(copia)).not.toContain('trn_prueba')
     expect(copia.all<{ id: string }>('SELECT id FROM accounts').map((r) => r.id)).toEqual([a.id])
     copia.close()
     // Y el archivo ya está migrado.
     ctx.db.close()
     const r = await Db.open(file)
-    expect(r.all('SELECT version FROM schema_migrations ORDER BY version')).toEqual([{ version: 1 }, { version: 2000 }, { version: 2001 }])
+    expect(r.all('SELECT version FROM schema_migrations ORDER BY version')).toEqual(versiones(...FIN_VERSIONS, 2000, 2001))
     r.close()
     // Al volver a abrir ya no hay pendientes: ni copia nueva ni guardado.
     const ctx2 = createCoreContext(await Db.open(file), { dbPath: file, backupsDir: backups }, registro)
@@ -240,13 +245,16 @@ describe('migraciones', () => {
     expect(fs.readdirSync(backups).filter((f) => f.endsWith('-antes-de-migrar.sqlite'))).toHaveLength(1)
     ctx.db.close()
     const r = await Db.open(file)
-    expect(r.all('SELECT version FROM schema_migrations ORDER BY version')).toEqual([{ version: 1 }, { version: 2000 }])
+    expect(r.all('SELECT version FROM schema_migrations ORDER BY version')).toEqual(versiones(...FIN_VERSIONS, 2000))
     expect(tablas(r)).not.toContain('trn_b')
     r.close()
   })
 
-  it('el SQL de finanzas sigue siendo una sola migración, la 1', () => {
-    expect(MIGRATIONS.map((m) => [m.version, m.name])).toEqual([[1, 'esquema inicial']])
+  it('el esquema inicial de finanzas sigue siendo la 1; lo nuevo (F7: atajos) va en migraciones aparte', () => {
+    expect(MIGRATIONS.map((m) => [m.version, m.name])).toEqual([
+      [1, 'esquema inicial'],
+      [2, 'finanzas: atajos de movimiento y sus palabras clave']
+    ])
   })
 })
 
@@ -257,7 +265,7 @@ describe('registro de módulos', () => {
     expect(APP_MODULES.map((m) => m.name)).toEqual(['Finanzas', 'Entreno'])
     // Entreno no exige tablas: una copia de antes de F3 (sin trn_) se tiene que poder restaurar.
     expect(r.requiredTables).toEqual(['schema_migrations', 'accounts', 'transactions', 'categories'])
-    expect(r.migrations.map((m) => m.version)).toEqual([1, 1001, 1002, 1003, 1004, 2001, 2002, 2003, 2004, 2005, 2006])
+    expect(r.migrations.map((m) => m.version)).toEqual([1, 2, 1001, 1002, 1003, 1004, 2001, 2002, 2003, 2004, 2005, 2006, 2007])
   })
 
   it('rechaza ids repetidos', () => {
@@ -309,7 +317,7 @@ describe('registro de módulos', () => {
     const h = createAppHandlers(s.core, noDialogs, '9.9.9')
     expect(AppState.for(s.core)).toBe(s)
     const info = h['core:app.info']()
-    expect(info).toMatchObject({ version: '9.9.9', today: '2026-10-11', isEmpty: true, schemaVersion: 1, dbPath: null, backupsDir: null })
+    expect(info).toMatchObject({ version: '9.9.9', today: '2026-10-11', isEmpty: true, schemaVersion: FIN_VERSION, dbPath: null, backupsDir: null })
     account(s, { name: 'Corriente' })
     expect(h['core:app.info']().isEmpty).toBe(false)
     expect(h['finanzas:accounts.list']().length).toBe(1)
