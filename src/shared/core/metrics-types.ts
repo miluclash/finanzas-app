@@ -12,8 +12,11 @@ import type { ISODate } from '../types'
 export const TIME_GROUPINGS = ['day', 'week', 'month', 'year'] as const
 export type TimeGrouping = (typeof TIME_GROUPINGS)[number]
 
-/** Agrupaciones por dimensión. Cada módulo declara cuáles admite cada métrica. */
-export const DIMENSION_GROUPINGS = ['workout', 'exercise', 'muscleGroup', 'kind', 'category', 'categoryGroup', 'account'] as const
+/**
+ * Agrupaciones por dimensión. Cada módulo declara cuáles admite cada métrica. `swimPhase` (F7): fase de
+ * natación de la serie (calentamiento, principal, vuelta a la calma o sin fase).
+ */
+export const DIMENSION_GROUPINGS = ['workout', 'exercise', 'muscleGroup', 'kind', 'category', 'categoryGroup', 'account', 'swimPhase'] as const
 export type DimensionGrouping = (typeof DIMENSION_GROUPINGS)[number]
 
 export type Grouping = TimeGrouping | DimensionGrouping
@@ -31,7 +34,8 @@ export type MetricAggregation = (typeof METRIC_AGGREGATIONS)[number]
 
 /**
  * Unidades canónicas. Dos series solo pueden ir en el mismo gráfico si tienen la misma unidad.
- * `eur_cents`: dinero en céntimos enteros. `pct`: proporción entre 0 y 1 (0,25 = 25 %).
+ * `eur_cents`: dinero en céntimos enteros. `pct`: proporción entre 0 y 1 (0,25 = 25 %). `km_per_h` (F7):
+ * velocidad en km/h.
  */
 export const METRIC_UNITS = [
   'eur_cents',
@@ -46,7 +50,8 @@ export const METRIC_UNITS = [
   'rpe',
   'sets_rpe',
   'm',
-  'km'
+  'km',
+  'km_per_h'
 ] as const
 export type MetricUnit = (typeof METRIC_UNITS)[number]
 

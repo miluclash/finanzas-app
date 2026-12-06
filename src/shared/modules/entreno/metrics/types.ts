@@ -14,6 +14,7 @@ import type {
   LocalDateTime,
   MeasureType,
   SetType,
+  SwimPhase,
   WorkoutKind,
   WorkoutSource
 } from '../types'
@@ -49,6 +50,10 @@ export interface SetFact {
   distanceKm: number | null
   durationSeconds: number | null
   rpe: number | null
+  /** Fase de natación (F7). Sin poner o null = sin fase (lo de Hevy y lo que no sea natación). */
+  phase?: SwimPhase | null
+  /** Descanso tras la serie, en segundos (F7). Las métricas no lo usan. */
+  restSeconds?: number | null
 }
 
 export interface ExerciseFact {
