@@ -1,6 +1,6 @@
 // Contenido del panel del asistente: estado de Ollama, conversaciones, chat con respuesta en directo,
 // propuestas de cambio y sugerencias. No calcula nada: todo llega del proceso principal por IPC.
-import { CaretDown, CaretRight, ChatsCircle, Copy, Lightbulb, PaperPlaneRight, ShieldCheck, Sparkle, Stop, Trash } from '@phosphor-icons/react'
+import { Brain, CaretDown, CaretRight, ChatsCircle, CheckCircle, Copy, Lightbulb, PaperPlaneRight, ShieldCheck, Sparkle, Stop, Trash, WarningCircle } from '@phosphor-icons/react'
 import type { AiMessage, AiStatus, AiSuggestion } from '@shared/core/ai-types'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -9,6 +9,7 @@ import { toast } from '../../lib/toast'
 import {
   TEXTO_COMENTAR,
   descartarRespuesta,
+  type PasoHerramienta,
   useAiCancel,
   useAiDeleteThread,
   useAiSend,
@@ -16,6 +17,7 @@ import {
   useAiSuggestions,
   useAiThread,
   useAiThreads,
+  useDetalleMensaje,
   useRespuestaEnCurso,
   useSolicitudAsistente
 } from './aiApi'
@@ -191,8 +193,11 @@ function MensajeUsuario({ texto }: { texto: string }) {
 }
 
 function MensajeAsistente({ m }: { m: AiMessage }) {
+  const detalle = useDetalleMensaje(m.id)
   return (
     <li className="flex flex-col gap-3">
+      {detalle?.razonamiento && <Razonamiento texto={detalle.razonamiento} enCurso={false} />}
+      {detalle && detalle.pasos.length > 0 && <Pasos pasos={detalle.pasos} plegable />}
       {m.content.trim() && (
         <div>
           <span className="sr-only">Asistente: </span>
@@ -210,6 +215,91 @@ function Consultando({ etiqueta }: { etiqueta: string }) {
       <span className="spinner" aria-hidden />
       <span>{etiqueta}</span>
     </p>
+  )
+}
+
+/** Botón que pliega y despliega un bloque (razonamiento, pasos). */
+function Plegable({ abierto, onCambiar, controla, children }: { abierto: boolean; onCambiar: () => void; controla: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      className="t-label flex w-full items-center gap-2 r-control px-2 py-1 text-left hover:bg-interactive"
+      aria-expanded={abierto}
+      aria-controls={controla}
+      onClick={onCambiar}
+    >
+      {abierto ? <CaretDown size={14} aria-hidden /> : <CaretRight size={14} aria-hidden />}
+      {children}
+    </button>
+  )
+}
+
+/**
+ * Razonamiento del modelo: desplegado mientras llega («Razonando…») y plegado en cuanto empieza la
+ * respuesta. Michael puede abrirlo o cerrarlo cuando quiera. Texto plano, nunca HTML.
+ */
+function Razonamiento({ texto, enCurso }: { texto: string; enCurso: boolean }) {
+  const [abierto, setAbierto] = useState<boolean | null>(null)
+  const id = useId()
+  const visible = abierto ?? enCurso
+  return (
+    <div>
+      <Plegable abierto={visible} onCambiar={() => setAbierto(!visible)} controla={id}>
+        {enCurso ? <span className="spinner" aria-hidden /> : <Brain size={16} weight="duotone" className="text-accent-text" aria-hidden />}
+        <span>{enCurso ? 'Razonando…' : 'Razonamiento'}</span>
+      </Plegable>
+      {visible && (
+        <p id={id} className="t-meta mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap border-l-2 border-line pl-3 [overflow-wrap:anywhere]">
+          {texto.trim()}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function IconoPaso({ estado }: { estado: PasoHerramienta['estado'] }) {
+  if (estado === 'en-curso') return <span className="spinner" aria-hidden />
+  if (estado === 'hecho') return <CheckCircle size={16} weight="fill" className="shrink-0 text-success" aria-hidden />
+  return <WarningCircle size={16} weight="fill" className="shrink-0 text-warning" aria-hidden />
+}
+
+const ESTADO_PASO: Record<PasoHerramienta['estado'], string> = { 'en-curso': 'en curso', hecho: 'hecho', fallo: 'no ha salido bien' }
+
+/** Herramientas que ha usado el asistente: «Consultando…» mientras tanto y después hecho o fallo, con su resumen. */
+function Pasos({ pasos, plegable = false }: { pasos: PasoHerramienta[]; plegable?: boolean }) {
+  const [abierto, setAbierto] = useState(!plegable)
+  const id = useId()
+  const lista = (
+    <ol id={id} aria-label="Pasos del asistente" className="flex flex-col gap-1">
+      {pasos.map((p, i) => (
+        <li key={`${p.paso}-${p.nombre}-${i}`} className="flex items-start gap-2">
+          <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+            <IconoPaso estado={p.estado} />
+          </span>
+          <span className="min-w-0">
+            <span className="t-label">
+              {p.etiqueta}
+              {p.estado === 'en-curso' ? '…' : ''}
+            </span>
+            <span className="sr-only"> ({ESTADO_PASO[p.estado]})</span>
+            {p.resumen && <span className="t-meta block [overflow-wrap:anywhere]">{p.resumen}</span>}
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
+  if (!plegable) return lista
+  const fallos = pasos.filter((p) => p.estado === 'fallo').length
+  return (
+    <div>
+      <Plegable abierto={abierto} onCambiar={() => setAbierto((v) => !v)} controla={id}>
+        <span>
+          {pasos.length === 1 ? 'Ha usado 1 herramienta' : `Ha usado ${pasos.length} herramientas`}
+          {fallos ? ` (${fallos === 1 ? '1 con error' : `${fallos} con error`})` : ''}
+        </span>
+      </Plegable>
+      {abierto && <div className="mt-1 pl-2">{lista}</div>}
+    </div>
   )
 }
 
@@ -247,7 +337,7 @@ function Chat({
   useLayoutEffect(() => {
     const el = lista.current
     if (el && pegado.current) el.scrollTop = el.scrollHeight
-  }, [mensajes.length, run?.texto, run?.herramienta, run?.estado, preguntaPendiente, hilo.data])
+  }, [mensajes.length, run?.texto, run?.razonamiento, run?.pasos, run?.cargando, run?.estado, preguntaPendiente, hilo.data])
 
   if (threadId && hilo.isLoading) return <div className="p-4"><LoadingState filas={3} etiqueta="Cargando la conversación" /></div>
   // Mientras se responde, un hilo que aún no se ha podido leer no es un error: se enseña lo que va llegando
@@ -351,13 +441,19 @@ function Chat({
             {preguntaPendiente && <MensajeUsuario texto={preguntaPendiente} />}
             {(run || enviando !== null) && run?.estado !== 'error' && (
               <li className="flex flex-col gap-2">
+                {run?.razonamiento && <Razonamiento texto={run.razonamiento} enCurso={run.razonando} />}
+                {run && run.pasos.length > 0 && <Pasos pasos={run.pasos} />}
                 {run?.texto && (
                   <div>
                     <span className="sr-only">Asistente: </span>
                     <TextoAsistente texto={run.texto} />
                   </div>
                 )}
-                {run?.herramienta ? <Consultando etiqueta={`${run.herramienta.label}…`} /> : !run?.texto && <Consultando etiqueta="Pensando…" />}
+                {run?.cargando?.frio ? (
+                  <Consultando etiqueta="Cargando el modelo… La primera respuesta tarda más; las siguientes van rápidas." />
+                ) : (
+                  !run?.texto && !run?.razonando && !run?.pasos.some((p) => p.estado === 'en-curso') && <Consultando etiqueta="Pensando…" />
+                )}
               </li>
             )}
           </ol>

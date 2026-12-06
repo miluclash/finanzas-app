@@ -25,6 +25,14 @@ export class FakeProvider implements LlmProvider {
   readonly requests: LlmChatRequest[] = []
   models: LlmModelInfo[] = [{ name: 'qwen3:8b' }]
   listError: Error | null = null
+  /** Ventana de contexto (sin poner: la del orquestador por defecto). */
+  contextTokens?: number
+  /** Modelos cargados en memoria (`null`: el proveedor no sabe decirlo). */
+  loaded: string[] | null = null
+
+  async loadedModels(): Promise<string[] | null> {
+    return this.loaded
+  }
 
   constructor(private readonly script: Script = () => text('Hola.')) {}
 

@@ -12,7 +12,7 @@
 // importaciones.
 import { z } from 'zod'
 import { AI_TX_SEARCH_MAX, type AiActionPlan, type AiChange, type AiChangeDraft, type AiFieldDiff } from '@shared/core/ai-types'
-import { addMonthsToMonth, formatMonth, isISODate, monthOf } from '@shared/dates'
+import { addMonthsToMonth, formatMonth, monthOf } from '@shared/dates'
 import { computeAlerts } from '@shared/modules/finanzas/dashboard'
 import { GOAL_HEALTH_LABEL } from '@shared/modules/finanzas/goals'
 import { allBalances, monthSummary, NO_GROUP, netWorthSeries } from '@shared/modules/finanzas/ledger'
@@ -32,15 +32,15 @@ import {
 import { expectedSign, validateTransaction, type TxDraft } from '@shared/modules/finanzas/validation'
 import type { CoreContext } from '../../core/context'
 import { UserError } from '../../core/errors'
-import { actionTool, eur, eurosToCents, fecha, fingerprintOf, limited, norm, params, pct, readTool, resolveByName } from '../../core/ai/toolkit'
+import { actionTool, dateParam, eur, eurosToCents, fecha, fingerprintOf, isoDateArg, limited, monthArg, norm, params, pct, readTool, resolveByName } from '../../core/ai/toolkit'
 import type { AiToolDef } from '../../core/registry'
 import { AppState } from './appState'
 import * as planning from './planning'
 import * as txs from './transactions'
 
 const st = (ctx: CoreContext) => AppState.for(ctx)
-const isoDate = z.string().refine(isISODate, 'Fecha no válida (AAAA-MM-DD)')
-const monthKey = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mes no válido (AAAA-MM)')
+const isoDate = isoDateArg
+const monthKey = monthArg
 const ref = z.union([z.string().trim().min(1), z.number()])
 const euros = z.number().finite()
 
@@ -325,7 +325,7 @@ const readTools: AiToolDef[] = [
     label: 'Consultando el resumen del mes',
     description:
       'Resumen de un mes (por defecto el actual): ingresos, gastos (en positivo), flujo neto, tasa de ahorro, gastos por categoría y por grupo, y el mismo resumen del mes anterior para comparar.',
-    parameters: params({ mes: { type: 'string', description: 'Mes AAAA-MM (opcional).' } }),
+    parameters: params({ mes: { type: 'string', description: 'AAAA-MM o «este mes», «el mes pasado» (opcional: por defecto, el actual).' } }),
     args: MonthArgs,
     run: (ctx, a) => {
       const s = st(ctx)
@@ -356,7 +356,7 @@ const readTools: AiToolDef[] = [
     name: 'finanzas_presupuestos',
     label: 'Consultando los presupuestos',
     description: 'Presupuestos de un mes (por defecto el actual) por categoría: presupuestado, gastado, restante, porcentaje usado y estado.',
-    parameters: params({ mes: { type: 'string', description: 'Mes AAAA-MM (opcional).' } }),
+    parameters: params({ mes: { type: 'string', description: 'AAAA-MM o «este mes», «el mes pasado» (opcional: por defecto, el actual).' } }),
     args: MonthArgs,
     run: (ctx, a) => {
       const s = st(ctx)
@@ -483,9 +483,9 @@ const readTools: AiToolDef[] = [
       texto: { type: 'string' },
       categoria: { type: 'string', description: 'Id o nombre de la categoría.' },
       cuenta: { type: 'string', description: 'Id o nombre de la cuenta.' },
-      desde: { type: 'string', description: 'AAAA-MM-DD' },
-      hasta: { type: 'string', description: 'AAAA-MM-DD' },
-      mes: { type: 'string', description: 'AAAA-MM' },
+      desde: dateParam(),
+      hasta: dateParam(),
+      mes: { type: 'string', description: 'AAAA-MM o «este mes», «el mes pasado».' },
       tipo: { type: 'string', enum: ['gasto', 'ingreso', 'reembolso', 'transferencia'] },
       estado: { type: 'string', enum: ['confirmado', 'pendiente', 'anulado'] },
       importeMin: { type: 'number' },
@@ -514,7 +514,7 @@ const readTools: AiToolDef[] = [
 
 const CreateTxArgs = z
   .object({
-    fecha: isoDate,
+    fecha: isoDate.optional(),
     descripcion: z.string().trim().min(1).max(200),
     importe: euros.refine((v) => v !== 0, 'El importe no puede ser 0'),
     tipo: TYPE_ARG,
@@ -609,10 +609,10 @@ const actionTools: AiToolDef[] = [
     name: 'finanzas_movimiento_crear',
     label: 'Preparando un movimiento nuevo',
     description:
-      'Propone apuntar un gasto, ingreso o reembolso. NO lo apunta: Michael lo confirma en la tarjeta. El importe va en euros y sin signo (el signo sale del tipo). Sin cuenta, se usa la última que usó.',
+      'Propone apuntar un gasto, ingreso o reembolso. NO lo apunta: Michael lo confirma en la tarjeta. El importe va en euros y sin signo (el signo sale del tipo). Sin fecha, hoy; sin cuenta, la última que usó.',
     parameters: params(
       {
-        fecha: { type: 'string', description: 'AAAA-MM-DD' },
+        fecha: dateParam('Opcional: por defecto, hoy.'),
         descripcion: { type: 'string' },
         importe: { type: 'number', description: 'Euros, sin signo (p. ej. 12.99).' },
         tipo: { type: 'string', enum: ['gasto', 'ingreso', 'reembolso'] },
@@ -622,7 +622,7 @@ const actionTools: AiToolDef[] = [
         notas: { type: 'string' },
         estado: { type: 'string', enum: ['confirmado', 'pendiente'] }
       },
-      ['fecha', 'descripcion', 'importe', 'tipo', 'categoria']
+      ['descripcion', 'importe', 'tipo', 'categoria']
     ),
     args: CreateTxArgs,
     plan: (ctx, a) => {
@@ -632,7 +632,7 @@ const actionTools: AiToolDef[] = [
       if (!accountId) throw new UserError('Indica la cuenta del movimiento.')
       const input: TxInput = {
         id: null,
-        date: a.fecha,
+        date: a.fecha ?? s.today(),
         accountId,
         description: a.descripcion,
         amountCents: eurosToCents(Math.abs(a.importe)) * (expectedSign(type) || 1),
@@ -665,7 +665,7 @@ const actionTools: AiToolDef[] = [
     parameters: params(
       {
         id: { type: 'string', description: 'Id del movimiento (de finanzas_movimientos_buscar).' },
-        fecha: { type: 'string' },
+        fecha: dateParam(),
         descripcion: { type: 'string' },
         importe: { type: 'number' },
         tipo: { type: 'string', enum: ['gasto', 'ingreso', 'reembolso'] },
@@ -745,8 +745,8 @@ const actionTools: AiToolDef[] = [
         texto: { type: 'string', description: 'Texto que tiene que estar en la descripción o el comercio.' },
         categoriaActual: { type: 'string' },
         cuenta: { type: 'string' },
-        desde: { type: 'string' },
-        hasta: { type: 'string' },
+        desde: dateParam(),
+        hasta: dateParam(),
         tipo: { type: 'string', enum: ['gasto', 'ingreso', 'reembolso'] },
         importeMin: { type: 'number' },
         importeMax: { type: 'number' }
@@ -866,7 +866,7 @@ const actionTools: AiToolDef[] = [
       'Propone fijar (o quitar, con importe null) el presupuesto de una categoría en un mes. Importe en euros. NO lo cambia: Michael lo confirma.',
     parameters: params(
       {
-        mes: { type: 'string', description: 'AAAA-MM' },
+        mes: { type: 'string', description: 'AAAA-MM o «este mes», «el mes que viene».' },
         categoria: { type: 'string', description: 'Id o nombre de la categoría.' },
         importe: { type: ['number', 'null'], description: 'Euros al mes; null para quitar el presupuesto.' },
         alertaPct: { type: ['integer', 'null'], description: 'Aviso al llegar a este % (sin poner: se queda como está; null: se quita).' }
@@ -925,7 +925,7 @@ const actionTools: AiToolDef[] = [
       tipo: { type: 'string', enum: [...GOAL_TYPES] },
       prioridad: { type: 'string', enum: [...PRIORITIES] },
       objetivo: { type: 'number', description: 'Euros.' },
-      fechaLimite: { type: 'string', description: 'AAAA-MM-DD' },
+      fechaLimite: dateParam(),
       estado: { type: 'string', enum: [...GOAL_STATUSES] },
       aportacionMensual: { type: 'number', description: 'Euros al mes previstos.' },
       cuentaVinculada: { type: 'string', description: 'Id o nombre de la cuenta hucha (opcional).' },

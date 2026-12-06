@@ -92,7 +92,7 @@ describe('core:ai.* con la app entera', () => {
     const { h, log, assistant } = await montar()
     const r = await h['core:ai.send']({ threadId: null, text: '¿Qué tal voy este mes?' })
     await assistant.wait(r.runId)
-    expect(log.types()).toEqual(['start', 'delta', 'message', 'done'])
+    expect(log.types()).toEqual(['start', 'loading', 'loading', 'delta', 'message', 'done'])
     expect(h['core:ai.threads.list']().map((t) => t.title)).toEqual(['¿Qué tal voy este mes?'])
     expect(h['core:ai.threads.get'](r.threadId)!.messages.map((m) => m.role)).toEqual(['user', 'assistant'])
     await h['core:ai.threads.delete'](r.threadId)
@@ -511,5 +511,52 @@ describe('arreglos de la revisión: carreras con la cola ocupada y detalles de l
     expect(igual.proposals).toEqual([])
     const nota = await proponer('entreno_semana_guardar', { semana: '2026-11-30', sesiones: [{ fecha: '2026-12-01', rutina: 'Torso A', nota: 'fuerte' }] })
     expect(nota.proposals[0].changes[0].fields).toEqual([{ label: 'Sesiones', before: 'martes Torso A · suave', after: 'martes Torso A · fuerte' }])
+  })
+})
+
+describe('F7: fechas relativas y «¿qué entreno toca hoy?» con la app entera', () => {
+  async function conPlan() {
+    const m = await montar()
+    const press = await m.h['entreno:exercises.save']({ title: 'Press banca ficticio' })
+    const torso = await m.h['entreno:routines.save']({ name: 'Torso A', kind: 'GYM', items: [{ exerciseId: press.id, targetSets: 3, repsMin: 6, repsMax: 8 }] })
+    await m.h['entreno:baseWeek.save']([{ weekday: 4, routineId: torso.id, time: '18:00' }])
+    return m
+  }
+
+  it('entreno_dia: sin fecha es hoy (descanso, con la próxima); un día con sesión trae lo previsto y sus ejercicios', async () => {
+    const { leer } = await conPlan()
+    expect(leer('entreno_dia')).toMatchObject({
+      fecha: HOY,
+      dia: 'miércoles',
+      esHoy: true,
+      previstas: [],
+      hechas: [],
+      nota: 'No hay nada previsto ese día: descanso.',
+      proxima: { fecha: '2026-11-26', dia: 'jueves', rutina: 'Torso A', hora: '18:00' }
+    })
+    expect(leer('entreno_dia', { fecha: '2026-11-26' })).toMatchObject({
+      dia: 'jueves',
+      esHoy: false,
+      previstas: [{ rutina: 'Torso A', hora: '18:00', hecha: false, ejercicios: [{ ejercicio: 'Press banca ficticio', series: 3, reps: '6-8' }] }]
+    })
+    expect(leer('entreno_dia', { fecha: '2026-11-26' })).not.toHaveProperty('proxima')
+  })
+
+  it('el modelo puede decir «jueves» o «hoy»: la herramienta recibe la fecha de la semana en curso', async () => {
+    const { h, setScript, assistant } = await conPlan()
+    setScript((_r, n) => (n === 0 ? calls(['entreno_dia', { fecha: 'jueves' }]) : text('El jueves te toca Torso A.')))
+    const r = await h['core:ai.send']({ threadId: null, text: '¿Qué entreno me toca el jueves?' })
+    await assistant.wait(r.runId)
+    const toolMsg = h['core:ai.threads.get'](r.threadId)!.messages.find((m) => m.role === 'tool')!
+    expect(toolMsg.content).toContain('"fecha":"2026-11-26"')
+    expect(toolMsg.content).toContain('Torso A')
+  })
+
+  it('finanzas_movimiento_crear sin fecha propone el movimiento con la fecha de hoy', async () => {
+    const { proponer } = await montar()
+    const r = await proponer('finanzas_movimiento_crear', { descripcion: 'Café', importe: 1.5, tipo: 'gasto', categoria: 'Entretenimiento', cuenta: 'cuenta corriente' })
+    expect(r.proposals[0].changes[0]).toMatchObject({ label: 'Café · -1,50 € · 25/11/2026', payload: { date: HOY } })
+    const ayer = await proponer('finanzas_movimiento_crear', { fecha: 'ayer', descripcion: 'Café', importe: 1.5, tipo: 'gasto', categoria: 'Entretenimiento', cuenta: 'cuenta corriente' })
+    expect(ayer.proposals[0].changes[0]).toMatchObject({ payload: { date: '2026-11-24' } })
   })
 })

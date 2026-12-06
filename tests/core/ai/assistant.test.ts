@@ -123,7 +123,8 @@ describe('asistente: respuestas y eventos', () => {
       ['user', '¿Cuánto gasté en ocio este mes de noviembre?'],
       ['assistant', 'Hola, ¿qué tal?']
     ])
-    expect(log.types()).toEqual(['start', 'delta', 'delta', 'message', 'done'])
+    expect(log.types()).toEqual(['start', 'loading', 'loading', 'delta', 'delta', 'message', 'done'])
+    expect(log.events.filter((e) => e.type === 'loading')).toMatchObject([{ state: 'start' }, { state: 'end' }])
     expect(log.events.every((e) => e.runId === r.runId && e.threadId === r.threadId)).toBe(true)
     const req = provider.requests[0]
     expect(req.messages[0].role).toBe('system')

@@ -4,16 +4,21 @@
 //
 // API de Ollama que se usa:
 // - `GET  /api/tags`: modelos descargados (con un tiempo de espera corto).
+// - `GET  /api/ps`: modelos cargados en memoria (para avisar de un arranque en frío, F7).
 // - `POST /api/chat` con `stream: true`: respuesta en NDJSON (un objeto JSON por línea). Cada línea
-//   trae `message.content` (texto nuevo) y, si el modelo quiere usar herramientas,
-//   `message.tool_calls`; la última lleva `done: true`. Un error llega como `{ "error": "…" }`.
-import type {
-  LlmChatRequest,
-  LlmChunk,
-  LlmMessage,
-  LlmModelInfo,
-  LlmProvider,
-  LlmToolCall
+//   trae `message.content` (texto nuevo), `message.thinking` (razonamiento, si `think` está activo)
+//   y, si el modelo quiere usar herramientas, `message.tool_calls`; la última lleva `done: true` con
+//   los tokens (`prompt_eval_count`, `eval_count`) y lo que tardó en cargar el modelo
+//   (`load_duration`, en nanosegundos). Un error llega como `{ "error": "…" }`.
+import {
+  DEFAULT_AI_SETTINGS,
+  type AiKeepAlive,
+  type LlmChatRequest,
+  type LlmChunk,
+  type LlmMessage,
+  type LlmModelInfo,
+  type LlmProvider,
+  type LlmToolCall
 } from '@shared/core/ai-types'
 import { isLocalAiUrl } from '@shared/core/ai-settings'
 import { LlmError } from './llmError'
@@ -31,6 +36,13 @@ export interface OllamaOptions {
    * tokens) no llega: solo las descripciones de las herramientas ocupan unos 6000.
    */
   numCtx?: number
+  /** `keep_alive` si la petición no trae el suyo (por defecto, el de los ajustes por defecto). */
+  keepAlive?: AiKeepAlive
+}
+
+/** `keep_alive` tal como lo espera Ollama: `-1` (siempre cargado) como número; el resto, texto («10m»). */
+export function ollamaKeepAlive(v: AiKeepAlive): string | number {
+  return v === '-1' ? -1 : v
 }
 
 /** La primera carga de un modelo de 5 GB en un portátil puede tardar: se espera hasta 5 minutos. */
@@ -99,6 +111,7 @@ export class OllamaProvider implements LlmProvider {
   private readonly chunkTimeoutMs: number
   private readonly listTimeoutMs: number
   private readonly numCtx: number
+  private readonly keepAlive: AiKeepAlive
 
   constructor(opts: OllamaOptions) {
     this.base = opts.baseUrl.trim().replace(/\/+$/, '')
@@ -106,6 +119,7 @@ export class OllamaProvider implements LlmProvider {
     this.chunkTimeoutMs = opts.chunkTimeoutMs ?? CHUNK_TIMEOUT_MS
     this.listTimeoutMs = opts.listTimeoutMs ?? LIST_TIMEOUT_MS
     this.numCtx = opts.numCtx ?? OLLAMA_NUM_CTX
+    this.keepAlive = opts.keepAlive ?? DEFAULT_AI_SETTINGS.keepAlive
   }
 
   /** URL de un endpoint, comprobando que es de este equipo (si no, `bad_url`). */
@@ -145,8 +159,9 @@ export class OllamaProvider implements LlmProvider {
     return new LlmError('bad_response', `Ollama ha respondido con un error (${status})${text ? `: ${shortText(text)}` : ''}.`)
   }
 
-  async listModels(signal?: AbortSignal): Promise<LlmModelInfo[]> {
-    const url = this.url('/api/tags')
+  /** GET de un endpoint con el tiempo de espera corto: el JSON de la respuesta. */
+  private async getJson(endpoint: string, what: string, signal?: AbortSignal): Promise<unknown> {
+    const url = this.url(endpoint)
     const ctrl = new AbortController()
     let reason: Reason = null
     const onAbort = () => {
@@ -169,25 +184,46 @@ export class OllamaProvider implements LlmProvider {
         throw this.netError(e, reason, 'list')
       }
       if (!res.ok) throw this.httpError(res.status, body, null)
-      let data: unknown
       try {
-        data = JSON.parse(body)
+        return JSON.parse(body) as unknown
       } catch {
-        throw new LlmError('bad_response', 'Ollama ha devuelto una lista de modelos que no se entiende.')
+        throw new LlmError('bad_response', `Ollama ha devuelto ${what} que no se entiende.`)
       }
-      const models = (data as { models?: unknown }).models
-      if (!Array.isArray(models)) throw new LlmError('bad_response', 'Ollama ha devuelto una lista de modelos que no se entiende.')
-      const out: LlmModelInfo[] = []
-      for (const m of models as Array<{ name?: unknown; model?: unknown; size?: unknown }>) {
-        const name = typeof m?.name === 'string' ? m.name : typeof m?.model === 'string' ? m.model : null
-        if (!name) continue
-        out.push(typeof m.size === 'number' ? { name, size: m.size } : { name })
-      }
-      return out
     } finally {
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)
     }
+  }
+
+  /** Nombres (y tamaños) de una lista de modelos de Ollama (`/api/tags` o `/api/ps`). */
+  private static modelList(data: unknown, what: string): LlmModelInfo[] {
+    const models = (data as { models?: unknown } | null)?.models
+    if (!Array.isArray(models)) throw new LlmError('bad_response', `Ollama ha devuelto ${what} que no se entiende.`)
+    const out: LlmModelInfo[] = []
+    for (const m of models as Array<{ name?: unknown; model?: unknown; size?: unknown }>) {
+      const name = typeof m?.name === 'string' ? m.name : typeof m?.model === 'string' ? m.model : null
+      if (!name) continue
+      out.push(typeof m.size === 'number' ? { name, size: m.size } : { name })
+    }
+    return out
+  }
+
+  async listModels(signal?: AbortSignal): Promise<LlmModelInfo[]> {
+    return OllamaProvider.modelList(await this.getJson('/api/tags', 'una lista de modelos', signal), 'una lista de modelos')
+  }
+
+  /** Modelos cargados en memoria (`/api/ps`). `null` si no se puede saber (versión antigua, apagado…). */
+  async loadedModels(signal?: AbortSignal): Promise<string[] | null> {
+    try {
+      return OllamaProvider.modelList(await this.getJson('/api/ps', 'la lista de modelos cargados', signal), 'la lista de modelos cargados').map((m) => m.name)
+    } catch {
+      return null
+    }
+  }
+
+  /** Ventana de contexto que se pide al modelo. */
+  get contextTokens(): number {
+    return this.numCtx
   }
 
   async *chat(req: LlmChatRequest): AsyncGenerator<LlmChunk> {
@@ -213,7 +249,7 @@ export class OllamaProvider implements LlmProvider {
       messages: toOllamaMessages(req.messages),
       stream: true,
       think: req.think === true,
-      keep_alive: '10m',
+      keep_alive: ollamaKeepAlive(req.keepAlive ?? this.keepAlive),
       options: { num_ctx: this.numCtx }
     }
     if (req.tools?.length)
@@ -224,7 +260,6 @@ export class OllamaProvider implements LlmProvider {
       // Un modelo sin modo de razonamiento rechaza el campo `think` (aunque sea false): se reintenta sin él.
       for (let attempt = 0; attempt < 2 && !res; attempt++) {
         let r: Response
-        console.log('n:', req.tools?.length, '| chars:', JSON.stringify(body.tools ?? []).length)
         try {
           r = await fetch(url, {
             method: 'POST',
@@ -258,13 +293,13 @@ export class OllamaProvider implements LlmProvider {
       let buffer = ''
       let finished = false
       const handle = (line: string): LlmChunk[] => {
-        console.log(Date.now(), line)
         let obj: {
           error?: unknown
           done?: unknown
-          message?: { content?: unknown; tool_calls?: unknown }
+          message?: { content?: unknown; thinking?: unknown; tool_calls?: unknown }
           prompt_eval_count?: unknown
           eval_count?: unknown
+          load_duration?: unknown
         }
         try {
           obj = JSON.parse(line)
@@ -273,6 +308,8 @@ export class OllamaProvider implements LlmProvider {
         }
         if (typeof obj.error === 'string') throw this.httpError(500, JSON.stringify({ error: obj.error }), req.model)
         const out: LlmChunk[] = []
+        const thinking = obj.message?.thinking
+        if (typeof thinking === 'string' && thinking) out.push({ type: 'thinking', text: thinking })
         const content = obj.message?.content
         if (typeof content === 'string' && content) out.push({ type: 'delta', text: content })
         const calls = obj.message?.tool_calls
@@ -290,6 +327,7 @@ export class OllamaProvider implements LlmProvider {
           const done: LlmChunk = { type: 'done' }
           if (typeof obj.prompt_eval_count === 'number') done.promptTokens = obj.prompt_eval_count
           if (typeof obj.eval_count === 'number') done.completionTokens = obj.eval_count
+          if (typeof obj.load_duration === 'number' && obj.load_duration >= 0) done.loadMs = Math.round(obj.load_duration / 1e6)
           out.push(done)
         }
         return out

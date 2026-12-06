@@ -133,6 +133,13 @@ export interface LlmProvider {
   listModels(signal?: AbortSignal): Promise<LlmModelInfo[]>
   /** Conversación con herramientas, en streaming. */
   chat(req: LlmChatRequest): AsyncIterable<LlmChunk>
+  /** Ventana de contexto (tokens) que se pide al modelo, si el proveedor la fija (F7: límite de contexto). */
+  readonly contextTokens?: number
+  /**
+   * Modelos cargados ahora mismo en memoria (F7: saber antes de enviar si la primera respuesta será un
+   * arranque en frío). `null` si no se puede saber; nunca lanza.
+   */
+  loadedModels?(signal?: AbortSignal): Promise<string[] | null>
 }
 
 // ---------------------------------------------------------------------------------------------------
