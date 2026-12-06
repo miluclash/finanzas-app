@@ -41,7 +41,7 @@ Un panel de vida que mezcla tarjetas de Finanzas y de Entreno. Con **Editar pane
 - añadir, quitar, mover y cambiar de tamaño las tarjetas;
 - volver al diseño por defecto.
 
-Si sales de la página con cambios sin guardar, la app te pregunta antes.
+Si cambias de página con cambios sin guardar, la app te pregunta antes (al cerrar la ventana, no).
 
 ### Finanzas
 
@@ -103,7 +103,7 @@ Un modelo de IA que funciona en tu equipo con [Ollama](https://ollama.com). La a
 
 - Responde preguntas sobre tus datos de Finanzas y de Entreno usando las mismas cifras que ves en la app.
 - Mientras responde, ves qué consulta paso a paso, su razonamiento (plegado) y si está cargando el modelo.
-- Entiende «hoy», «mañana» o «el lunes», y nunca te pide la fecha.
+- Entiende «hoy», «mañana» o «el lunes» y está instruido para no pedirte la fecha (aunque depende del modelo).
 - Puede **proponer** cambios: un movimiento, un objetivo, el plan de la semana o un gráfico, entre otros. Solo se aplican cuando pulsas **Confirmar**.
 - Las **sugerencias** (revisión semanal de entreno y avisos de finanzas) funcionan aunque Ollama esté apagado.
 - Si Ollama no está arrancado, la app funciona igual y el panel lo dice.
