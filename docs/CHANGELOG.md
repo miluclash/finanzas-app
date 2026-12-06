@@ -14,7 +14,7 @@ Al abrir tu base por primera vez, la app hace la copia `antes-de-migrar` y crea 
   - Las sugerencias del historial juntan las variantes del mismo nombre.
   - **Unificar nombres** renombra los movimientos antiguos que coinciden con un atajo. Enseña una vista previa en la que puedes desmarcar filas, y solo cambia la descripción y el comercio, nunca los importes.
   - Los atajos van en las exportaciones (JSON, Excel y CSV) y en las copias. Si borras una categoría o fusionas subcategorías, los atajos pasan a la de destino. Reemplazar con el Excel los borra.
-- **Running**: en las sesiones de tipo Running, la distancia, el tiempo y la velocidad se calculan entre sí: escribes dos y sale el tercero. Se ve el ritmo (min/km) por serie y el de la sesión. Hay una métrica nueva, «Velocidad media de carrera».
+- **Running**: en las sesiones de tipo Carrera, la distancia, el tiempo y la velocidad se calculan entre sí: escribes dos y sale el tercero. Se ve el ritmo (min/km) por serie y el de la sesión. Hay una métrica nueva, «Velocidad media de carrera».
 - **Natación**:
   - Series por fase (calentamiento, principal y vuelta a la calma) con metros, descanso y notas. Sin tiempos.
   - «3 × 400 m» crea las tres filas de golpe.

@@ -72,7 +72,7 @@ Si cambias de página con cambios sin guardar, la app te pregunta antes (al cerr
 - **Sesiones**:
   - importadas de Hevy o apuntadas a mano;
   - cada serie se apunta con lo que mide su ejercicio: peso y repeticiones, tiempo, o distancia y tiempo.
-- **Running**: apunta dos de estos tres datos y la app calcula el tercero:
+- **Running** (sesiones de tipo Carrera): apunta dos de estos tres datos y la app calcula el tercero:
   - distancia;
   - tiempo;
   - velocidad.

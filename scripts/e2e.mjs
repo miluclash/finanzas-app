@@ -321,6 +321,11 @@ const elegirEjercicio = async (nombre) => {
 await ir('#/entreno/sesiones/nueva')
 await win.getByLabel('Título', { exact: true }).fill('Carrera de prueba e2e')
 await elegirEjercicio('Carrera e2e')
+// El modo carrera (km, velocidad y ritmo) solo se activa con el tipo de sesión Carrera: en otro tipo no hay campo de velocidad
+await win.getByLabel('Tipo de sesión', { exact: true }).selectOption({ label: 'Gimnasio' })
+await win.getByLabel('Distancia de serie 1 de Carrera e2e').waitFor()
+assert.equal(await win.getByLabel('Velocidad de serie 1 de Carrera e2e').count(), 0, 'en una sesión de Gimnasio no sale la velocidad')
+await win.getByLabel('Tipo de sesión', { exact: true }).selectOption({ label: 'Carrera' })
 await win.getByLabel('Distancia de serie 1 de Carrera e2e').fill('5')
 await win.getByLabel('Tiempo de serie 1 de Carrera e2e').fill('25:00')
 await win.waitForTimeout(300)
