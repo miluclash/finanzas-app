@@ -254,6 +254,14 @@ function TxModal({
   useEffect(() => setSugIdx(-1), [description])
   /** Atajo ya aplicado en este formulario: una palabra clave no vuelve a pisar lo que se haya cambiado después. */
   const atajoAplicado = useRef<string | null>(null)
+  /** Se ha elegido una sugerencia de la lista y el texto no ha cambiado desde entonces: una palabra clave no debe pisarla. */
+  const eligio = useRef(false)
+  /** Último importe escrito (la aplicación por palabra clave es asíncrona y no puede mirar el de su momento). */
+  const importeActual = useRef<number | null>(null)
+  importeActual.current = amount
+  /** Aplicación de un atajo por palabra clave en curso: guardar espera a que termine. */
+  const aplicando = useRef<Promise<boolean> | null>(null)
+  const [envioPendiente, setEnvioPendiente] = useState<boolean | null>(null)
 
   // Gastos candidatos para enlazar un reembolso
   const refundCandidates = useApi(
@@ -287,6 +295,11 @@ function TxModal({
   const mostrar = (m?: string) => (intentado ? m : undefined)
 
   const submit = (another: boolean) => {
+    // Si se está aplicando un atajo por palabra clave, se espera a que termine y se envía con el formulario ya relleno
+    if (aplicando.current) {
+      void aplicando.current.finally(() => setEnvioPendiente(another))
+      return
+    }
     if (hayErrores) {
       setIntentado(true)
       enfocarPrimerError()
@@ -316,13 +329,22 @@ function TxModal({
     ])
   }
 
-  const elegirSugerencia = (s: TxSuggestion) => {
+  useEffect(() => {
+    if (envioPendiente === null) return
+    setEnvioPendiente(null)
+    submit(envioPendiente)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [envioPendiente])
+
+  const elegirSugerencia = (s: TxSuggestion, enfocar = true) => {
     const p = s.prefill
+    eligio.current = true
     setDescription(p.description)
     if (['EXPENSE', 'INCOME', 'REFUND'].includes(p.type)) setType(p.type as TxType)
     // En un movimiento existente no se pisan ni la cuenta ni el importe
     if (!id && p.accountId && maps.account.get(p.accountId)?.active) setAccountId(p.accountId)
-    if (!id && p.amountCents !== null) setAmount(p.amountCents)
+    // El importe solo lo rellena un atajo, y solo si el campo está vacío o en 0: nunca se pisa lo escrito
+    if (!id && s.kind === 'shortcut' && p.amountCents !== null && !importeActual.current) setAmount(p.amountCents)
     setCategoryId(p.categoryId ?? '')
     setSubcategoryId(p.subcategoryId ?? '')
     setNewSub(null)
@@ -335,13 +357,13 @@ function TxModal({
       }
     }
     setFocusDesc(false)
-    importeRef.current?.focus()
+    if (enfocar) importeRef.current?.focus()
   }
 
   /** Si lo escrito es exactamente una palabra clave de un atajo, se aplica ese atajo (solo en movimientos nuevos). Devuelve si lo ha aplicado. */
-  const aplicarPalabraClave = async (): Promise<boolean> => {
+  const aplicarPalabraClave = async (enfocar = true): Promise<boolean> => {
     const texto = description.trim()
-    if (id || texto.length < 2) return false
+    if (id || texto.length < 2 || eligio.current) return false
     let lista: TxSuggestion[]
     try {
       lista = await api('finanzas:tx.suggestGrouped', texto)
@@ -350,9 +372,17 @@ function TxModal({
     }
     const q = normClave(texto)
     const hit = lista.find((s) => s.kind === 'shortcut' && s.keyword !== null && normClave(s.keyword) === q)
-    if (!hit || hit.shortcutId === atajoAplicado.current) return false
-    elegirSugerencia(hit)
+    if (!hit || hit.shortcutId === atajoAplicado.current || eligio.current) return false
+    elegirSugerencia(hit, enfocar)
     return true
+  }
+  /** Al salir del campo: se aplica el atajo antes de poder guardar (guardar espera a `aplicando`). */
+  const aplicarAlSalir = () => {
+    const p = aplicarPalabraClave(false)
+    aplicando.current = p
+    void p.finally(() => {
+      if (aplicando.current === p) aplicando.current = null
+    })
   }
 
   if (id && existing?.investmentOpId) {
@@ -478,10 +508,10 @@ function TxModal({
               <TextField
                 label="Concepto"
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => (eligio.current = false, setDescription(e.target.value))}
                 onFocus={() => setFocusDesc(true)}
                 onBlur={() => {
-                  void aplicarPalabraClave()
+                  aplicarAlSalir()
                   setTimeout(() => setFocusDesc(false), 150)
                 }}
                 onKeyDown={(e) => {

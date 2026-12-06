@@ -52,10 +52,13 @@ let contador = 1
 const nuevaClave = () => contador++
 const serieVacia = (): SerieForm => ({ key: nuevaClave(), setType: 'normal', fase: '', recientes: [], peso: '', reps: '', dist: '', tiempo: '', vel: '', rpe: '', descanso: '', notas: '' })
 
-/** Natación si el ejercicio es de esa categoría, la sesión es de natación o ya tiene fases; carrera si mide distancia y tiempo. */
+/**
+ * Natación si el ejercicio es de esa categoría, la sesión es de natación o ya tiene fases. Carrera solo si la sesión es de
+ * tipo Carrera y el ejercicio mide distancia y tiempo: remo, bici y demás se quedan como siempre (la distancia sin unidad son metros).
+ */
 function modoDe(e: Pick<EjercicioForm, 'categoria' | 'measure' | 'series'>, tipo: '' | WorkoutKind): Modo {
   if (e.categoria === 'SWIM' || tipo === 'SWIM' || e.series.some((s) => s.fase !== '')) return 'natacion'
-  return e.measure === 'DISTANCE_DURATION' ? 'carrera' : 'normal'
+  return tipo === 'RUN' && e.measure === 'DISTANCE_DURATION' ? 'carrera' : 'normal'
 }
 
 /** Lo que se guarda de una serie, para pasarlo al formulario (sirve para una sesión abierta y para rellenar con una rutina). */
@@ -431,7 +434,8 @@ type Col = { id: 'tipo' | 'fase' | 'ritmo' | Campo; ancho: string }
 function columnasDe(modo: Modo, e: EjercicioForm): Col[] {
   const lleno = (c: Campo) => e.series.some((s) => s[c].trim() !== '')
   if (modo === 'natacion') {
-    const extra: Campo[] = (['reps', 'rpe'] as const).filter((c) => e.mas || lleno(c))
+    // Si una serie ya trae tiempo o peso (p. ej. una sesión editada), se ven para poder corregirlos
+    const extra: Campo[] = (['peso', 'reps', 'tiempo', 'rpe'] as const).filter((c) => e.mas || lleno(c))
     return [{ id: 'fase', ancho: 'minmax(0, 1.4fr)' }, { id: 'dist', ancho: 'minmax(0, 1fr)' }, { id: 'descanso', ancho: 'minmax(0, 1fr)' }, { id: 'notas', ancho: 'minmax(0, 2fr)' }, ...extra.map((c) => ({ id: c, ancho: 'minmax(0, 0.8fr)' }))]
   }
   if (modo === 'carrera') {
@@ -562,7 +566,7 @@ function EjercicioCard({
                       inputMode={numerico && c.id !== 'vel' ? (c.id === 'peso' ? 'decimal' : 'numeric') : c.id === 'vel' ? 'decimal' : 'text'}
                       autoComplete="off"
                       className={esCalculado ? '[&_input]:tabular-nums [&_input]:italic' : '[&_input]:tabular-nums'}
-                      placeholder={c.id === 'tiempo' ? 'mm:ss' : c.id === 'dist' ? (modo === 'carrera' ? 'km' : 'm') : c.id === 'notas' ? '75 normal + 25 rápido' : ''}
+                      placeholder={c.id === 'tiempo' ? 'mm:ss' : c.id === 'dist' ? (modo === 'carrera' ? 'km' : modo === 'natacion' ? 'm' : 'm o km') : c.id === 'notas' ? '75 normal + 25 rápido' : ''}
                       unidad={c.id === 'peso' ? 'kg' : c.id === 'descanso' ? 's' : c.id === 'vel' ? 'km/h' : undefined}
                       ayuda={esCalculado ? 'Calculado' : undefined}
                       value={s[c.id]}
@@ -591,7 +595,7 @@ function EjercicioCard({
         <Button size="sm" variant="ghost" aria-pressed={e.mas} onClick={() => onCambia((x) => ({ ...x, mas: !x.mas }))}>
           {e.mas ? 'Menos campos' : 'Más campos'}
         </Button>
-        {!e.mas && <span className="t-meta">{modo === 'natacion' ? 'Repeticiones, RPE y notas del ejercicio.' : modo === 'carrera' ? 'Peso, repeticiones, RPE y notas.' : 'Distancia, tiempo, RPE y notas.'}</span>}
+        {!e.mas && <span className="t-meta">{modo === 'natacion' ? 'Peso, repeticiones, tiempo, RPE y notas del ejercicio.' : modo === 'carrera' ? 'Peso, repeticiones, RPE y notas.' : 'Distancia, tiempo, RPE y notas.'}</span>}
       </div>
     </article>
   )

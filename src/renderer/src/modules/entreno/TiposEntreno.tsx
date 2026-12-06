@@ -139,7 +139,8 @@ function TipoModal({ id, lista, onCerrar }: { id: number | 'nuevo'; lista: Routi
   const errorNombre = intentado && !nombre.trim() ? 'Ponle un nombre al tipo de entreno.' : undefined
   const duplicado = lista.some((r) => r.id !== actual?.id && r.name.trim().toLowerCase() === nombre.trim().toLowerCase())
 
-  const esNatacion = (eid: number) => catalogo.find((e) => e.id === eid)?.category === 'SWIM'
+  // Natación: el ejercicio es de esa categoría o la rutina es de tipo Natación (mismo criterio que el editor de sesión)
+  const esNatacion = (eid: number) => tipo === 'SWIM' || catalogo.find((e) => e.id === eid)?.category === 'SWIM'
   const leerItem = (i: ItemForm): RoutineItemInput | string => {
     const natacion = esNatacion(i.exerciseId)
     // Distancia objetivo: en natación, sin unidad son metros; en lo demás, kilómetros. Se guarda en km.
@@ -155,7 +156,7 @@ function TipoModal({ id, lista, onCerrar }: { id: number | 'nuevo'; lista: Routi
     if (malo) return `Revisa los números de «${nombreEj(i.exerciseId)}»: tienen que ser positivos.`
     if (repsMin !== null && repsMax !== null && repsMin > repsMax) return `En «${nombreEj(i.exerciseId)}», las repeticiones mínimas no pueden pasar de las máximas.`
     if (targetRpe !== null && targetRpe > 10) return `En «${nombreEj(i.exerciseId)}», el RPE va de 1 a 10.`
-    return { exerciseId: i.exerciseId, targetSets, repsMin, repsMax, targetRpe, notes: i.notes, targetDistanceKm: dist, targetRestSeconds: descanso, phase: natacion && i.fase ? i.fase : null }
+    return { exerciseId: i.exerciseId, targetSets, repsMin, repsMax, targetRpe, notes: i.notes, targetDistanceKm: dist, targetRestSeconds: descanso, phase: i.fase || null }
   }
   const leidos = items.map(leerItem)
   const errorItems = leidos.find((x): x is string => typeof x === 'string')
