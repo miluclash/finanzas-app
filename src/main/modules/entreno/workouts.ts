@@ -124,7 +124,10 @@ export function getWorkout(db: Db, id: number): WorkoutDetail {
       distanceKm: s.distance_km,
       durationSeconds: s.duration_seconds,
       rpe: s.rpe,
-      notes: s.notes
+      notes: s.notes,
+      // F7 etapa 0: provisional hasta la migración de `phase` y `rest_seconds` (etapa 1B)
+      phase: null,
+      restSeconds: null
     })
   }
   return { ...toSummary(row), exercises }

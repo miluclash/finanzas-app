@@ -29,9 +29,16 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   enabled: true,
   baseUrl: 'http://localhost:11434',
   model: 'qwen3:8b',
-  think: false
+  think: false,
+  keepAlive: '10m'
 }
 
+/**
+ * Cuánto tiempo sigue el modelo cargado en memoria desde su última respuesta (`keep_alive` de
+ * Ollama). `-1` = siempre cargado. Se elige en Ajustes › Asistente (F7).
+ */
+export const AI_KEEP_ALIVE_OPTIONS = ['5m', '10m', '30m', '1h', '-1'] as const
+export type AiKeepAlive = (typeof AI_KEEP_ALIVE_OPTIONS)[number]
 /** Pasos máximos del bucle de herramientas por petición de Michael. */
 export const AI_MAX_TOOL_STEPS = 6
 /** Tamaño máximo (caracteres) del resultado de una herramienta que se envía al modelo. */
@@ -86,14 +93,19 @@ export interface LlmChatRequest {
   tools?: LlmToolSchema[]
   /** Modo de razonamiento del modelo (Qwen 3). Apagado por defecto. */
   think?: boolean
+  /** `keep_alive` de Ollama (F7). Si falta, el del proveedor. */
+  keepAlive?: AiKeepAlive
   signal?: AbortSignal
 }
 
 /** Trozos que va devolviendo el proveedor. Siempre termina en `done` o lanza `LlmError`. */
 export type LlmChunk =
   | { type: 'delta'; text: string }
+  /** Razonamiento del modelo (campo `thinking` de Ollama), solo si `think` está activo (F7). */
+  | { type: 'thinking'; text: string }
   | { type: 'toolCalls'; calls: LlmToolCall[] }
-  | { type: 'done'; promptTokens?: number; completionTokens?: number }
+  /** `loadMs`: lo que tardó en cargar el modelo en memoria (`load_duration`), si lo da el proveedor. */
+  | { type: 'done'; promptTokens?: number; completionTokens?: number; loadMs?: number }
 
 export interface LlmModelInfo {
   name: string
@@ -134,6 +146,8 @@ export interface AiSettings {
   baseUrl: string
   model: string
   think: boolean
+  /** Tiempo que el modelo sigue cargado tras responder (F7). */
+  keepAlive: AiKeepAlive
 }
 
 export type AiSettingsPatch = Partial<AiSettings>
@@ -393,8 +407,19 @@ export type AiEvent =
   | { type: 'start'; runId: string; threadId: string }
   /** Texto nuevo de la respuesta en curso. */
   | { type: 'delta'; runId: string; threadId: string; text: string }
-  /** El asistente usa una herramienta (`label` es lo que se muestra). */
-  | { type: 'tool'; runId: string; threadId: string; name: string; label: string; state: 'start' | 'end'; ok?: boolean }
+  /** Razonamiento del modelo en curso (solo con `think` activo). Se muestra plegado (F7). */
+  | { type: 'thinking'; runId: string; threadId: string; text: string }
+  /**
+   * Esperando la primera respuesta del modelo: `start` al enviar cada paso y `end` con el primer
+   * trozo. Si `coldStart` es `true`, el modelo no estaba cargado («Cargando el modelo…») (F7).
+   */
+  | { type: 'loading'; runId: string; threadId: string; state: 'start' | 'end'; coldStart?: boolean }
+  /**
+   * El asistente usa una herramienta (`label` es lo que se muestra). `step` numera los pasos de la
+   * respuesta (1…`AI_MAX_TOOL_STEPS`); `summary`, en `end`, es un resumen breve del resultado para
+   * la lista de pasos (nunca el resultado entero) (F7).
+   */
+  | { type: 'tool'; runId: string; threadId: string; name: string; label: string; state: 'start' | 'end'; ok?: boolean; step?: number; summary?: string }
   /** Mensaje ya guardado (del asistente, con sus propuestas si las hay). */
   | { type: 'message'; runId: string; threadId: string; message: AiMessage }
   | { type: 'done'; runId: string; threadId: string }

@@ -29,6 +29,13 @@ export type ExerciseCategory = (typeof EXERCISE_CATEGORIES)[number]
 export const MEASURE_TYPES = ['WEIGHT_REPS', 'REPS', 'DURATION', 'WEIGHT_DURATION', 'DISTANCE_DURATION', 'WEIGHT_DISTANCE'] as const
 export type MeasureType = (typeof MEASURE_TYPES)[number]
 
+/**
+ * Fase de una serie de natación (F7): calentamiento, parte principal y vuelta a la calma.
+ * Columna `trn_sets.phase` (NULL fuera de natación y en lo importado de Hevy).
+ */
+export const SWIM_PHASES = ['WARMUP', 'MAIN', 'COOLDOWN'] as const
+export type SwimPhase = (typeof SWIM_PHASES)[number]
+
 export const MUSCLE_ROLES = ['primary', 'secondary'] as const
 export type MuscleRole = (typeof MUSCLE_ROLES)[number]
 
@@ -124,6 +131,10 @@ export interface WorkoutSet {
   durationSeconds: number | null
   rpe: number | null
   notes: string | null
+  /** Fase de natación (F7). */
+  phase: SwimPhase | null
+  /** Descanso después de la serie, en segundos (F7). */
+  restSeconds: number | null
 }
 
 /** Un ejercicio dentro de una sesión, con sus series en orden. */
@@ -178,6 +189,10 @@ export interface ManualSetInput {
   durationSeconds?: number | null
   rpe?: number | null
   notes?: string | null
+  /** F7. */
+  phase?: SwimPhase | null
+  /** F7. Segundos enteros. */
+  restSeconds?: number | null
 }
 
 export interface ManualExerciseInput {
@@ -489,6 +504,12 @@ export interface RoutineItem {
   repsMax: number | null
   targetRpe: number | null
   notes: string | null
+  /** Distancia objetivo de cada serie, en km (natación y carrera) (F7). */
+  targetDistanceKm: number | null
+  /** Descanso objetivo tras cada serie, en segundos (F7). */
+  targetRestSeconds: number | null
+  /** Fase de natación (F7). */
+  phase: SwimPhase | null
 }
 
 /** Tipo de entreno ("Fuerza A", "Natación"…), en `trn_routines`. */
@@ -513,6 +534,12 @@ export interface RoutineItemInput {
   repsMax?: number | null
   targetRpe?: number | null
   notes?: string | null
+  /** F7. */
+  targetDistanceKm?: number | null
+  /** F7. */
+  targetRestSeconds?: number | null
+  /** F7. */
+  phase?: SwimPhase | null
 }
 
 /**
@@ -740,6 +767,10 @@ export interface SetFact {
   distanceKm: number | null
   durationSeconds: number | null
   rpe: number | null
+  /** F7. */
+  phase: SwimPhase | null
+  /** F7. */
+  restSeconds: number | null
 }
 
 export interface ExerciseFact {

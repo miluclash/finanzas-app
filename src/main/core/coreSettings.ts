@@ -45,7 +45,8 @@ export const AI_SETTING_KEYS = {
   enabled: 'ai.enabled',
   baseUrl: 'ai.baseUrl',
   model: 'ai.model',
-  think: 'ai.think'
+  think: 'ai.think',
+  keepAlive: 'ai.keepAlive'
 } as const satisfies Record<keyof AiSettings, string>
 
 const AI_FIELDS = Object.keys(AI_SETTING_KEYS) as Array<keyof AiSettings>

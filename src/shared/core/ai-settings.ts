@@ -1,7 +1,7 @@
 // Validación de los ajustes del asistente (F6). La usan el almacén de ajustes (`core_settings`) y el
 // proveedor: la URL de Ollama solo puede apuntar a este equipo (regla 8 de CLAUDE.md).
 import { z } from 'zod'
-import { AI_LOCAL_HOSTS } from './ai-types'
+import { AI_KEEP_ALIVE_OPTIONS, AI_LOCAL_HOSTS } from './ai-types'
 
 /** `true` si la URL es http(s) y su host es de este equipo (`localhost`, `127.0.0.1`, `::1`). */
 export function isLocalAiUrl(url: string): boolean {
@@ -36,7 +36,8 @@ export const AiSettingsSchema = z
     enabled: z.boolean(),
     baseUrl: BaseUrlSchema,
     model: ModelSchema,
-    think: z.boolean()
+    think: z.boolean(),
+    keepAlive: z.enum(AI_KEEP_ALIVE_OPTIONS)
   })
   .strict()
 

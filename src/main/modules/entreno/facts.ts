@@ -108,6 +108,9 @@ export function setFacts(db: Db, range?: FactsRange): SetFact[] {
       reps: r.reps,
       distanceKm: r.distance_km,
       durationSeconds: r.duration_seconds,
+      // F7 etapa 0: provisional hasta la migración de `phase` y `rest_seconds` (etapa 1B)
+      phase: null,
+      restSeconds: null,
       rpe: r.rpe
     }))
 }

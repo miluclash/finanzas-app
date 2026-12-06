@@ -57,7 +57,11 @@ export function listRoutines(db: Db): Routine[] {
         repsMin: i.reps_min,
         repsMax: i.reps_max,
         targetRpe: i.target_rpe,
-        notes: i.notes
+        notes: i.notes,
+        // F7 etapa 0: provisional hasta la migración de los objetivos de natación (etapa 1B)
+        targetDistanceKm: null,
+        targetRestSeconds: null,
+        phase: null
       })),
     workoutCount: r.workout_count
   }))
