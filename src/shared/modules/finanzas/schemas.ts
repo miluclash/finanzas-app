@@ -16,6 +16,7 @@ import {
   TX_STATUSES,
   TX_TYPES
 } from './types'
+import { SHORTCUT_KEYWORDS_MAX, SHORTCUT_TX_TYPES } from './shortcuts-types'
 
 const isoDate = z.string().refine(isISODate, 'Fecha no válida')
 const optDate = z
@@ -333,6 +334,37 @@ export const SettingsInput = z
   })
   .partial()
 export type SettingsInput = z.input<typeof SettingsInput>
+
+// ---------- Atajos de movimiento (F7) ----------
+// Los tipos están en `shortcuts-types.ts` (contrato); aquí solo los esquemas, con sufijo `Schema`
+// para no chocar con esos tipos. Que una palabra clave no esté repetida en otro atajo lo comprueba
+// el servicio (y la base, con UNIQUE).
+
+export const TxShortcutInputSchema = z.object({
+  id: optId,
+  name,
+  merchant: optText,
+  type: z.enum(SHORTCUT_TX_TYPES),
+  categoryId: optId,
+  subcategoryId: optId,
+  accountId: optId,
+  amountCents: cents
+    .refine((v) => v > 0, 'El importe debe ser positivo')
+    .nullable()
+    .optional()
+    .transform((v) => v ?? null),
+  recurringId: optId,
+  keywords: z
+    .array(z.string().max(100, 'Palabra clave demasiado larga (máximo 100 caracteres)'))
+    .max(SHORTCUT_KEYWORDS_MAX, `Como mucho ${SHORTCUT_KEYWORDS_MAX} palabras clave por atajo`),
+  active: z.boolean().default(true),
+  notes: optText
+})
+
+export const UnifyApplyInputSchema = z.object({
+  shortcutId: z.string().trim().min(1, 'Elige un atajo'),
+  txIds: z.array(z.string().min(1)).max(100000)
+})
 
 export function firstError(e: unknown): string {
   if (e instanceof z.ZodError) {

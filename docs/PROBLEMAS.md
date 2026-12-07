@@ -4,9 +4,32 @@ Registro de incidencias encontradas al usar la app: qué pasó, cómo se diagnos
 
 ---
 
+## Eficacia del asistente con `qwen3.5:9b` (07/12/2026)
+
+**Estado:** aceptado para la 1.0. Se mejorará en un parche después de la 1.0 (decisión de Michael).
+
+### Resultado de `npm run ai:bateria`
+
+- **Prueba**: rama `evolucion/f7-cierre`, base sintética, `qwen3.5:9b` en la RTX 5060 de Michael, sin razonamiento.
+- **Aciertos: 20/22**. Finanzas 10/10, Entreno 8/9 y mixtas 2/3.
+- **Tiempos**:
+  - respuesta completa: mediana 6,2 s y máximo 23,5 s (evolución del patrimonio);
+  - primer trozo de texto: mediana 1,6 s;
+  - ningún error.
+- `gemma4:e2b` (Michael, a mano) daba respuestas sin sentido, como repetir la pregunta: es demasiado pequeño para 40 herramientas.
+
+### Pendiente
+
+- [ ] **«Mueve la sesión de mañana al sábado»**: el modelo consulta `entreno_dia`, pero no llega a proponer el cambio con `entreno_semana_mover`. Hay que revisar la descripción de la herramienta de mover para que acepte «mañana» y un día de destino directamente, o indicar en el prompt que, tras leer, debe proponer el cambio.
+- [ ] **Preguntas mixtas** («¿Cuánto me gasto al mes en el gimnasio y cuántas veces voy?»): solo responde la parte de dinero y olvida la de entreno. Habría que pedir en el prompt que responda a todas las partes de la pregunta, o detectar las preguntas de dos módulos.
+- [ ] **«¿Cuál es mi récord en press banca?»**: acierta, pero en 6 pasos (busca el ejercicio 4 veces) y tarda 20 s. Hay que hacer que `entreno_records` acepte el nombre del ejercicio sin búsqueda previa, o mejorar lo que devuelve `entreno_ejercicios`.
+- [ ] **Evolución del patrimonio**: 23,5 s. Hay que revisar el tamaño de lo que devuelve `finanzas_patrimonio`.
+
+---
+
 ## Rendimiento del modelo local (04/12/2026)
 
-**Estado:** mitigado, con tareas pendientes. Rama de depuración `depuration/depuracion-respuestas-ollama`.
+**Estado:** casi todo resuelto en F7; queda medir los tiempos con `npm run ai:bateria`.
 
 ### Contexto
 
@@ -62,12 +85,12 @@ Comprobado con `ollama ps`: la columna `UNTIL` marcaba 9 minutos y luego 7.
 
 ### Pendiente
 
-- [ ] Enviar solo las herramientas relevantes (p. ej. las de Finanzas o las de Entreno, según la pregunta). Ya estaba apuntado en `docs/EVOLUCION.md` §3.8.
-- [ ] Vigilar el límite de contexto en conversaciones largas: la prueba llegó a 7 086 de 12 288 tokens.
-- [ ] Averiguar por qué las peticiones 3.ª y 4.ª tardaron 4–5 s en procesar el prompt a pesar de la caché.
-- [ ] Averiguar por qué el modelo pidió la fecha si ya está en el prompt de sistema.
-- [ ] Quitar los `console.log` de depuración de `ollama.ts` (número de herramientas y caracteres, y cada línea NDJSON con su hora).
-- [ ] Decidir si `keep_alive` debe poder cambiarse desde Ajustes › Asistente (regla 9: lo configurable se edita desde la app). Hoy está fijo en el código.
+- [x] Enviar solo las herramientas relevantes: hecho en F7 (`toolFilter.ts`, con reintento con todas si el primer paso no usa ninguna).
+- [x] Vigilar el límite de contexto: hecho en F7 (`contextBudget.ts`, historial recortado por tokens estimados).
+- [ ] Averiguar por qué las peticiones 3.ª y 4.ª tardaron 4–5 s en procesar el prompt a pesar de la caché. Con menos herramientas por petición (F7) debería bajar: medir con `npm run ai:bateria`.
+- [x] El modelo pedía la fecha porque las herramientas exigían AAAA-MM-DD: en F7 aceptan «hoy», «mañana», días de la semana…, sin fecha usan hoy y el prompt prohíbe pedirla. Hay herramienta `entreno_dia`.
+- [x] Quitar los `console.log` de depuración de `ollama.ts`: hecho en F7.
+- [x] `keep_alive` editable: Ajustes › Asistente › Mantener el modelo cargado (F7).
 
 ### Conceptos
 

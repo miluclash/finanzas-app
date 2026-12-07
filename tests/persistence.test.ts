@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Db } from '../src/main/core/db'
 import { createBackup, restoreBackup } from '../src/main/core/backup'
 import { exportCsv, exportJsonObject, exportXlsx, restoreFromJson } from '../src/main/modules/finanzas/exports'
@@ -10,6 +10,7 @@ import { applyImport, previewImport } from '../src/main/modules/finanzas/importE
 import { AppState } from '../src/main/modules/finanzas/state'
 import { accountBalance } from '../src/shared/modules/finanzas/ledger'
 import { saveTransaction } from '../src/main/modules/finanzas/transactions'
+import { listShortcuts, saveShortcut } from '../src/main/modules/finanzas/shortcuts'
 import { account, cat, escribir, memoryApp, transfer, tx } from './helpers'
 
 function tmp(): string {
@@ -154,5 +155,25 @@ describe('importación del Excel', () => {
     // segunda importación: exige confirmar el reemplazo
     const p2 = await previewImport(s, file)
     expect(() => escribir(s, () => applyImport(s, p2.token, { replaceExisting: false }))).toThrow(/reemplazar/)
+  })
+
+  it('reemplazar con el Excel también vacía los atajos (F7), en la misma operación', async () => {
+    const dir = tmp()
+    const file = path.join(dir, 'fixture.xlsx')
+    await buildFixture(file)
+    const s = await memoryApp('2026-08-01')
+    const p1 = await previewImport(s, file)
+    escribir(s, () => applyImport(s, p1.token, { replaceExisting: false }))
+    const cuenta = s.snap().accounts[0].id
+    const gasto = s.ctx().categories.find((c) => s.ctx().groupById.get(c.groupId)?.kind === 'EXPENSE')!.id
+    escribir(s, () => saveShortcut(s, { name: 'Atajo ficticio', type: 'EXPENSE', categoryId: gasto, accountId: cuenta, keywords: ['ficticio'] }))
+    expect(listShortcuts(s)).toHaveLength(1)
+    const p = await previewImport(s, file)
+    const ops = vi.spyOn(s.db, 'commitOp')
+    escribir(s, () => applyImport(s, p.token, { replaceExisting: true }))
+    expect(ops).toHaveBeenCalledTimes(1)
+    expect(listShortcuts(s)).toEqual([])
+    expect(s.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM fin_shortcut_keywords')!.n).toBe(0)
+    expect(s.snap().accounts.length).toBe(2)
   })
 })

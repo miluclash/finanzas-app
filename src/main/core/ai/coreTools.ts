@@ -17,20 +17,20 @@ import {
   type MetricMeta,
   type MetricUnit
 } from '@shared/core/metrics-types'
-import { addMonthsToMonth, isISODate, monthOf, monthStart } from '@shared/dates'
+import { addMonthsToMonth, monthOf, monthStart } from '@shared/dates'
 import type { AiFieldDiff, AiToolDef } from '@shared/core/ai-types'
 import { createChartsService } from '../charts'
 import type { CoreContext } from '../context'
 import { UserError } from '../errors'
 import { createCoreMetrics } from '../metrics'
-import { actionTool, eur, params, pct, readTool } from './toolkit'
+import { actionTool, dateParam, eur, isoDateArg, params, pct, readTool } from './toolkit'
 
 /** Puntos máximos de una métrica que se envían al modelo (los más recientes). */
 export const AI_METRIC_POINTS_MAX = 120
 /** Opciones máximas de un filtro que se envían al modelo. */
 export const AI_OPTIONS_MAX = 200
 
-const isoDate = z.string().refine(isISODate, 'Fecha no válida (AAAA-MM-DD)')
+const isoDate = isoDateArg
 const GROUPINGS = [...TIME_GROUPINGS, ...DIMENSION_GROUPINGS] as const
 
 const CHART_TYPE_LABELS: Record<(typeof CHART_TYPES)[number], string> = {
@@ -155,8 +155,8 @@ export const CORE_AI_TOOLS: readonly AiToolDef<CoreContext>[] = [
     parameters: params(
       {
         metrica: { type: 'string', description: 'Id de la métrica (de core_metricas_lista).' },
-        desde: { type: 'string', description: 'Fecha inicial AAAA-MM-DD (opcional).' },
-        hasta: { type: 'string', description: 'Fecha final AAAA-MM-DD (opcional; por defecto hoy).' },
+        desde: dateParam('Fecha inicial (opcional).'),
+        hasta: dateParam('Fecha final (opcional: por defecto, hoy).'),
         agrupar: { type: 'string', enum: [...GROUPINGS], description: 'Agrupación (tiene que admitirla la métrica).' },
         dividir: { type: 'string', enum: [...DIMENSION_GROUPINGS], description: 'Segunda agrupación por dimensión (opcional).' },
         filtros: { type: 'object', description: 'Filtros, p. ej. {"categoryId": "C12"} o {"exerciseId": 3}.' }
@@ -236,8 +236,8 @@ export const CORE_AI_TOOLS: readonly AiToolDef<CoreContext>[] = [
             tipo: { type: 'string', enum: ['ultimos', 'este', 'fechas'] },
             unidad: { type: 'string', enum: ['day', 'week', 'month', 'year'] },
             cantidad: { type: 'integer' },
-            desde: { type: 'string' },
-            hasta: { type: 'string' }
+            desde: dateParam(),
+            hasta: dateParam()
           },
           required: ['tipo']
         },

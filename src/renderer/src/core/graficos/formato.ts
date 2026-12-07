@@ -29,7 +29,8 @@ const SUFIJO: Record<MetricUnit, string> = {
   rpe: 'RPE',
   sets_rpe: 'series × RPE',
   m: 'm',
-  km: 'km'
+  km: 'km',
+  km_per_h: 'km/h'
 }
 
 /** Decimales que tienen sentido en cada unidad. */
@@ -46,7 +47,8 @@ const DECIMALES: Record<MetricUnit, Intl.NumberFormat> = {
   rpe: N1,
   sets_rpe: N0,
   m: N0,
-  km: N2
+  km: N2,
+  km_per_h: N1
 }
 
 /** Cifra completa con su unidad (tooltip, tabla, totales): «1.234,50 €», «12,5 %», «87,5 kg». */

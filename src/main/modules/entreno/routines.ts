@@ -3,7 +3,7 @@
 // ese tipo al importar). Las funciones que escriben se llaman dentro de una operación de la cola.
 import { normalizeKey } from '@shared/modules/entreno/normalize'
 import { RoutineSchema } from '@shared/modules/entreno/schemas'
-import type { ReapplyResult, Routine, RoutineInput, WorkoutKind } from '@shared/modules/entreno/types'
+import type { ReapplyResult, Routine, RoutineInput, SwimPhase, WorkoutKind } from '@shared/modules/entreno/types'
 import type { Db } from '../../core/db'
 import { UserError } from '../../core/errors'
 import { audit, friendly, lastId, nowIso, parseInput } from './repo'
@@ -28,6 +28,9 @@ interface ItemRow {
   reps_max: number | null
   target_rpe: number | null
   notes: string | null
+  target_distance_km: number | null
+  target_rest_seconds: number | null
+  phase: SwimPhase | null
 }
 
 export function listRoutines(db: Db): Routine[] {
@@ -57,7 +60,10 @@ export function listRoutines(db: Db): Routine[] {
         repsMin: i.reps_min,
         repsMax: i.reps_max,
         targetRpe: i.target_rpe,
-        notes: i.notes
+        notes: i.notes,
+        targetDistanceKm: i.target_distance_km,
+        targetRestSeconds: i.target_rest_seconds,
+        phase: i.phase
       })),
     workoutCount: r.workout_count
   }))
@@ -121,9 +127,22 @@ function writeItems(db: Db, routineId: number, items: NonNullable<ReturnType<typ
   items.forEach((it, order) => {
     if (!db.get('SELECT 1 AS x FROM trn_exercises WHERE id = ?', [it.exerciseId])) throw new UserError('Ese ejercicio ya no existe.')
     db.run(
-      `INSERT INTO trn_routine_items (routine_id, exercise_id, item_order, target_sets, reps_min, reps_max, target_rpe, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [routineId, it.exerciseId, order, it.targetSets, it.repsMin, it.repsMax, it.targetRpe, it.notes]
+      `INSERT INTO trn_routine_items (routine_id, exercise_id, item_order, target_sets, reps_min, reps_max, target_rpe, notes,
+         target_distance_km, target_rest_seconds, phase)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        routineId,
+        it.exerciseId,
+        order,
+        it.targetSets,
+        it.repsMin,
+        it.repsMax,
+        it.targetRpe,
+        it.notes,
+        it.targetDistanceKm,
+        it.targetRestSeconds,
+        it.phase
+      ]
     )
   })
 }

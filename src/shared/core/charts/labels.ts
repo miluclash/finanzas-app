@@ -16,7 +16,8 @@ export const UNIT_LABELS: Record<MetricUnit, string> = {
   rpe: 'RPE',
   sets_rpe: 'series × RPE',
   m: 'm',
-  km: 'km'
+  km: 'km',
+  km_per_h: 'km/h'
 }
 
 export const GROUPING_LABELS: Record<Grouping, string> = {
@@ -30,7 +31,8 @@ export const GROUPING_LABELS: Record<Grouping, string> = {
   kind: 'tipo de sesión',
   category: 'categoría',
   categoryGroup: 'grupo de categorías',
-  account: 'cuenta'
+  account: 'cuenta',
+  swimPhase: 'fase de natación'
 }
 
 export const AGGREGATION_LABELS: Record<MetricAggregation, string> = {

@@ -5,6 +5,7 @@
 // constructor de gráficos se publican con el contrato del núcleo en `chart.ts` (`entreno.<id>`).
 import type { WorkoutKind } from '../types'
 import { type CountedSet, type MetricsContext, setE1rm, isBodyweight } from './context'
+import { runSpeedRatio, swimPhaseMeters, swimStyleMeters } from './distance'
 import { adherenceWeekly } from './plan'
 import type { ISODate, WorkoutFact } from './types'
 import {
@@ -28,6 +29,11 @@ export type MetricFilterKey = 'from' | 'to' | 'exerciseId' | 'groupId' | 'kind'
 export interface MetricQuery extends Pick<SetFilter, 'from' | 'to' | 'exerciseId' | 'groupId'> {
   groupBy: Grouping
   kind?: WorkoutKind | null
+  /**
+   * Solo una fase de natación (clave de `SWIM_PHASE_KEYS`). No es un filtro del contrato: lo pone el
+   * constructor de gráficos al dividir por fase y solo lo usa «Metros nadados por fase».
+   */
+  phase?: string | null
 }
 
 export interface EntrenoMetricDef {
@@ -268,6 +274,32 @@ export const ENTRENO_METRICS: readonly EntrenoMetricDef[] = [
         q.groupBy,
         (s) => s.distanceKm!
       )
+  },
+  {
+    id: 'natacion-metros-estilo',
+    name: 'Metros nadados por estilo',
+    unit: 'm',
+    groupings: ['workout', 'exercise', ...TIME],
+    filters: ['from', 'to', 'exerciseId', 'kind'],
+    compute: (ctx, q) => swimStyleMeters(ctx, q.groupBy, q)
+  },
+  {
+    id: 'natacion-metros-fase',
+    name: 'Metros nadados por fase',
+    unit: 'm',
+    // Agrupar o dividir por fase (`swimPhase`) solo en el constructor de gráficos (`chart.ts`):
+    // `entreno:metrics.compute` no admite esa agrupación.
+    groupings: ['workout', 'exercise', ...TIME],
+    filters: ['from', 'to', 'exerciseId'],
+    compute: (ctx, q) => swimPhaseMeters(ctx, q.groupBy, q)
+  },
+  {
+    id: 'carrera-velocidad',
+    name: 'Velocidad media de carrera',
+    unit: 'km/h',
+    groupings: ['workout', ...TIME],
+    filters: ['from', 'to'],
+    compute: (ctx, q) => runSpeedRatio(ctx, q.groupBy, q).map((p) => ({ key: p.key, value: p.den === 0 ? 0 : p.num / p.den }))
   },
   {
     id: 'adherencia',

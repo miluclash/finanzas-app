@@ -124,7 +124,9 @@ export function getWorkout(db: Db, id: number): WorkoutDetail {
       distanceKm: s.distance_km,
       durationSeconds: s.duration_seconds,
       rpe: s.rpe,
-      notes: s.notes
+      notes: s.notes,
+      phase: s.phase,
+      restSeconds: s.rest_seconds
     })
   }
   return { ...toSummary(row), exercises }
@@ -213,9 +215,26 @@ export function saveManualWorkout(db: Db, input: ManualWorkoutInput): WorkoutDet
         e.sets.forEach((s, index) => {
           db.run(
             `INSERT INTO trn_sets (workout_id, exercise_title, superset_id, exercise_notes, set_index, set_type, weight_kg, reps,
-               distance_km, duration_seconds, rpe, exercise_id, exercise_order, notes)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [id, e.row.title, e.supersetId, e.exerciseNotes, index, s.setType, s.weightKg, s.reps, s.distanceKm, s.durationSeconds, s.rpe, e.row.id, order, s.notes]
+               distance_km, duration_seconds, rpe, exercise_id, exercise_order, notes, phase, rest_seconds)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              id,
+              e.row.title,
+              e.supersetId,
+              e.exerciseNotes,
+              index,
+              s.setType,
+              s.weightKg,
+              s.reps,
+              s.distanceKm,
+              s.durationSeconds,
+              s.rpe,
+              e.row.id,
+              order,
+              s.notes,
+              s.phase,
+              s.restSeconds
+            ]
           )
         })
       })

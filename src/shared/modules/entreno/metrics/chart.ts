@@ -8,8 +8,8 @@
 // - numerador y denominador en las proporciones (RPE medio, densidad y adherencia).
 //
 // Agregaciones: volúmenes, series, sesiones, duración, metros, km y carga interna se suman; e1RM y
-// peso máximo, máximo; RPE medio (Σ RPE / series con RPE), densidad (Σ kg / Σ min) y adherencia
-// (cumplidas / previstas) son proporciones. Frecuencia por grupo (días distintos entrenando el grupo)
+// peso máximo, máximo; RPE medio (Σ RPE / series con RPE), densidad (Σ kg / Σ min), velocidad de
+// carrera (Σ km / Σ horas) y adherencia (cumplidas / previstas) son proporciones. Frecuencia por grupo (días distintos entrenando el grupo)
 // se SUMA: los periodos no se solapan y un día solo cae en uno, así que sumar los días de cada semana
 // da los días del mes o del año (y entre grupos, los días-grupo del total).
 //
@@ -27,8 +27,10 @@ import type {
   MetricQuery as CoreQuery,
   MetricUnit
 } from '../../../core/metrics-types'
+import { SWIM_PHASE_KEY_ORDER, swimPhaseKeyLabel } from '../swim'
 import { WORKOUT_KINDS, type WorkoutKind } from '../types'
 import type { MetricsContext } from './context'
+import { runSpeedRatio } from './distance'
 import { weekAdherence } from './plan'
 import { ENTRENO_METRICS, workoutKey, type EntrenoMetricDef, type MetricQuery } from './registry'
 import { type Grouping, filterSets, groupKey, workoutStats } from './volume'
@@ -47,6 +49,8 @@ interface ChartExtra {
   compute?: RatioCompute
   groupings?: CoreGrouping[]
   filters?: CoreFilterKey[]
+  /** Divisiones (si no, las que salen de los filtros: ejercicio, grupo muscular y tipo de sesión). */
+  splits?: SplitDim[]
 }
 
 function sortRatio(acc: Map<string, { num: number; den: number }>): MetricBucket[] {
@@ -86,6 +90,10 @@ const densityRatio: RatioCompute = (ctx, q) => {
   return sortRatio(acc)
 }
 
+/** Velocidad media de carrera = Σ km / Σ horas (F7). */
+const runSpeed: RatioCompute = (ctx, q) =>
+  runSpeedRatio(ctx, q.groupBy, q).map((p) => ({ key: p.key, value: p.den === 0 ? 0 : p.num / p.den, num: p.num, den: p.den }))
+
 /** Adherencia = sesiones previstas cumplidas / previstas (semanas sin nada previsto no cuentan). */
 const adherenceRatio: RatioCompute = (ctx, q) => {
   const from = q.from ?? ctx.workouts[0]?.startTime.slice(0, 10)
@@ -117,12 +125,25 @@ const EXTRA: Record<string, ChartExtra> = {
   'carga-interna': { unit: 'sets_rpe', aggregation: 'sum' },
   'natacion-metros': { unit: 'm', aggregation: 'sum' },
   'carrera-distancia': { unit: 'km', aggregation: 'sum' },
+  'natacion-metros-estilo': { unit: 'm', aggregation: 'sum' },
+  'natacion-metros-fase': {
+    unit: 'm',
+    aggregation: 'sum',
+    groupings: ['swimPhase', 'workout', 'exercise', 'week', 'month', 'year', 'day'],
+    splits: ['swimPhase', 'exercise']
+  },
+  'carrera-velocidad': { unit: 'km_per_h', aggregation: 'ratio', compute: runSpeed },
   adherencia: { unit: 'pct', aggregation: 'ratio', compute: adherenceRatio, groupings: ['week', 'month', 'year'], filters: ['kind'] }
 }
 
-/** Dimensión de división → filtro con el que se calcula cada parte. */
-const SPLIT_FILTER = { exercise: 'exerciseId', muscleGroup: 'groupId', kind: 'kind' } as const
+/**
+ * Dimensión de división → campo de la consulta con el que se calcula cada parte. `phase` no es un
+ * filtro del contrato: la división por fase solo la declaran las métricas que la usan (`splits`).
+ */
+const SPLIT_FILTER = { exercise: 'exerciseId', muscleGroup: 'groupId', kind: 'kind', swimPhase: 'phase' } as const
 type SplitDim = keyof typeof SPLIT_FILTER
+/** Divisiones que salen solas de los filtros que admite la métrica. */
+const FILTER_SPLITS = ['exercise', 'muscleGroup', 'kind'] as const
 
 /** Métrica de Entreno con el contrato del núcleo; `compute` recibe el contexto de métricas. */
 export interface EntrenoChartMetric extends Omit<MetricDef<MetricsContext>, 'compute'> {
@@ -159,6 +180,8 @@ export function dimensionLabel(ctx: MetricsContext, g: CoreGrouping, key: string
       return ctx.groupById.get(Number(key))?.name
     case 'kind':
       return KIND_LABELS[key as WorkoutKind]
+    case 'swimPhase':
+      return swimPhaseKeyLabel(key)
     case 'workout': {
       const w = ctx.workoutById.get(Number(key))
       if (!w) return undefined
@@ -171,7 +194,8 @@ export function dimensionLabel(ctx: MetricsContext, g: CoreGrouping, key: string
 }
 
 /** Valores candidatos de una división en el rango (luego se quitan los que no tienen datos). */
-function splitCandidates(ctx: MetricsContext, dim: SplitDim, q: MetricQuery): (number | WorkoutKind)[] {
+function splitCandidates(ctx: MetricsContext, dim: SplitDim, q: MetricQuery): (number | string)[] {
+  if (dim === 'swimPhase') return [...SWIM_PHASE_KEY_ORDER]
   const sets = filterSets(ctx, { from: q.from, to: q.to, kind: q.kind })
   if (dim === 'exercise') return [...new Set(sets.map((s) => s.exerciseId))]
   if (dim === 'muscleGroup') {
@@ -197,9 +221,9 @@ function toChartMetric(d: EntrenoMetricDef): EntrenoChartMetric {
   const groupings: CoreGrouping[] = x.groupings ?? [...d.groupings]
   if (!x.groupings && groupings.includes('month') && !groupings.includes('year')) groupings.splice(groupings.indexOf('month') + 1, 0, 'year')
   const filters: CoreFilterKey[] = x.filters ?? d.filters.filter((f): f is 'exerciseId' | 'groupId' | 'kind' => f !== 'from' && f !== 'to')
-  const splits = (Object.keys(SPLIT_FILTER) as SplitDim[]).filter((s) => filters.includes(SPLIT_FILTER[s])) as DimensionGrouping[]
+  const splits: DimensionGrouping[] = x.splits ?? FILTER_SPLITS.filter((s) => filters.includes(SPLIT_FILTER[s]))
   const run = (ctx: MetricsContext, q: MetricQuery): MetricBucket[] => (x.compute ? x.compute(ctx, q) : d.compute(ctx, q))
-  const isDim = (g: CoreGrouping) => g === 'exercise' || g === 'muscleGroup' || g === 'kind' || g === 'workout'
+  const isDim = (g: CoreGrouping) => g === 'exercise' || g === 'muscleGroup' || g === 'kind' || g === 'workout' || g === 'swimPhase'
   return {
     id: `${ENTRENO_METRIC_PREFIX}${d.id}`,
     localId: d.id,

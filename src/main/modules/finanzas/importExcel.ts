@@ -769,6 +769,9 @@ export async function previewImport(s: AppState, filePath: string): Promise<Impo
 const DATA_TABLES: TableName[] = [...TABLE_ORDER].reverse()
 
 export function wipeData(s: AppState): void {
+  // F7: los atajos de movimiento también son datos (y apuntan a categorías, cuentas y recurrentes).
+  s.db.run('DELETE FROM fin_shortcut_keywords')
+  s.db.run('DELETE FROM fin_shortcuts')
   for (const t of DATA_TABLES) s.db.run(`DELETE FROM ${t}`)
   s.db.run('DELETE FROM duplicate_dismissals')
   s.db.run('DELETE FROM sequences')

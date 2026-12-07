@@ -17,9 +17,27 @@ function rawTable(s: AppState, t: TableName): Record<string, unknown>[] {
   return s.db.all(`SELECT * FROM ${t} ORDER BY id`)
 }
 
+/**
+ * Tablas de Finanzas que no están en `TABLES` (F7, atajos de movimiento), en orden de inserción.
+ * Se exportan y restauran columna a columna tal como están en SQLite. Un JSON de antes de F7 no las
+ * trae: al restaurarlo quedan vacías.
+ */
+const FIN_TABLES = ['fin_shortcuts', 'fin_shortcut_keywords'] as const
+type FinTable = (typeof FIN_TABLES)[number]
+const FIN_SHEET_NAMES: Record<FinTable, string> = { fin_shortcuts: 'Atajos', fin_shortcut_keywords: 'Palabras clave' }
+
+function finColumns(s: AppState, t: FinTable): string[] {
+  return s.db.all<{ name: string }>(`PRAGMA table_info(${t})`).map((c) => c.name)
+}
+
+function rawFinTable(s: AppState, t: FinTable): Record<string, unknown>[] {
+  return s.db.all(`SELECT * FROM ${t} ORDER BY rowid`)
+}
+
 export function exportJsonObject(s: AppState) {
   const tables: Record<string, unknown[]> = {}
   for (const t of TABLE_ORDER) tables[t] = rawTable(s, t)
+  for (const t of FIN_TABLES) tables[t] = rawFinTable(s, t)
   return {
     app: 'finanzas-app',
     format: 1,
@@ -40,7 +58,7 @@ export function restoreFromJson(s: AppState, obj: unknown): void {
   const o = obj as ReturnType<typeof exportJsonObject>
   if (!o || o.app !== 'finanzas-app' || !o.tables) throw new UserError('El JSON no es una exportación de esta app.')
   s.db.tx(() => {
-    wipeData(s)
+    wipeData(s) // también vacía los atajos
     s.db.run('DELETE FROM settings')
     for (const t of TABLE_ORDER) {
       const rows = (o.tables[t] ?? []) as Record<string, string | number | null>[]
@@ -61,6 +79,15 @@ export function restoreFromJson(s: AppState, obj: unknown): void {
       s.db.run('INSERT INTO settings (key, value) VALUES (?, ?)', [kv.key, kv.value])
     for (const d of (o.duplicateDismissals ?? []) as Array<{ tx_a: string; tx_b: string; created_at: string }>)
       s.db.run('INSERT OR IGNORE INTO duplicate_dismissals (tx_a, tx_b, created_at) VALUES (?, ?, ?)', [d.tx_a, d.tx_b, d.created_at])
+    // Atajos (F7): solo las columnas que existen en la base (las que falten toman su valor por defecto).
+    for (const t of FIN_TABLES) {
+      const known = new Set(finColumns(s, t))
+      for (const r of (o.tables[t] ?? []) as Record<string, string | number | null>[]) {
+        const cols = Object.keys(r).filter((c) => known.has(c))
+        if (cols.length === 0) continue
+        s.db.run(`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map((c) => r[c] ?? null))
+      }
+    }
     audit(s.db, 'backup', 'json', 'restore', 'Restaurado desde exportación JSON', null, null)
   })
 }
@@ -127,6 +154,18 @@ export async function exportXlsx(s: AppState, file: string): Promise<string> {
     ws.getRow(1).font = { bold: true }
     ws.views = [{ state: 'frozen', ySplit: 1 }]
   }
+  for (const t of FIN_TABLES) {
+    const ws = wb.addWorksheet(FIN_SHEET_NAMES[t])
+    const cols = finColumns(s, t)
+    ws.columns = cols.map((c) => ({ header: isMoneyCol(c) ? c.replace('_cents', '_eur') : c, key: c, width: Math.max(10, Math.min(40, c.length + 4)) }))
+    for (const r of rawFinTable(s, t)) {
+      const row: Record<string, unknown> = {}
+      for (const c of cols) row[c] = isMoneyCol(c) && r[c] !== null && r[c] !== undefined ? Number(r[c]) / 100 : r[c]
+      ws.addRow(row)
+    }
+    ws.getRow(1).font = { bold: true }
+    ws.views = [{ state: 'frozen', ySplit: 1 }]
+  }
   await wb.xlsx.writeFile(file)
   return file
 }
@@ -141,16 +180,19 @@ function csvCell(v: unknown): string {
 export function exportCsv(s: AppState, dir: string): string[] {
   fs.mkdirSync(dir, { recursive: true })
   const files: string[] = []
-  for (const t of TABLE_ORDER) {
-    const cols = Object.keys(TABLES[t])
+  const all: Array<{ cols: string[]; rows: Record<string, unknown>[]; name: string }> = [
+    ...TABLE_ORDER.map((t) => ({ cols: Object.keys(TABLES[t]), rows: rawTable(s, t), name: SHEET_NAMES[t] })),
+    ...FIN_TABLES.map((t) => ({ cols: finColumns(s, t), rows: rawFinTable(s, t), name: FIN_SHEET_NAMES[t] }))
+  ]
+  for (const { cols, rows, name } of all) {
     const lines = [cols.map((c) => (isMoneyCol(c) ? c.replace('_cents', '_eur') : c)).join(';')]
-    for (const r of rawTable(s, t))
+    for (const r of rows)
       lines.push(
         cols
           .map((c) => (isMoneyCol(c) && r[c] !== null && r[c] !== undefined ? (Number(r[c]) / 100).toFixed(2).replace('.', ',') : csvCell(r[c])))
           .join(';')
       )
-    const f = path.join(dir, `${SHEET_NAMES[t].toLowerCase()}.csv`)
+    const f = path.join(dir, `${name.toLowerCase().replace(/ /g, '-')}.csv`)
     fs.writeFileSync(f, '﻿' + lines.join('\r\n'), 'utf8')
     files.push(f)
   }

@@ -7144,7 +7144,7 @@
    }
   ],
   "format": 1,
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "settings": [
    {
     "key": "duplicateWindowDays",
@@ -7895,6 +7895,8 @@
      "sort_order": 9
     }
    ],
+   "fin_shortcut_keywords": [],
+   "fin_shortcuts": [],
    "goal_allocations": [
     {
      "account_id": "ACC001",

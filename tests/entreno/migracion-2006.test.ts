@@ -63,7 +63,9 @@ async function baseF3(file: string): Promise<void> {
 
 /** Contenido de las tablas de F3 (sin las columnas nuevas de la 2006). */
 function volcadoF3(db: Db): Record<string, unknown[]> {
-  const nuevas = new Set(['event_id:trn_blocks', 'is_deload:trn_blocks', 'weekly_sets_min:trn_muscle_groups', 'weekly_sets_max:trn_muscle_groups', 'hyrox_station:trn_exercises', 'kind:trn_goals'])
+  const nuevas = new Set(['event_id:trn_blocks', 'is_deload:trn_blocks', 'weekly_sets_min:trn_muscle_groups', 'weekly_sets_max:trn_muscle_groups', 'hyrox_station:trn_exercises', 'kind:trn_goals',
+    // y las de la 2007 (F7), que también se aplican al abrir la base
+    'phase:trn_sets', 'rest_seconds:trn_sets', 'target_distance_km:trn_routine_items', 'target_rest_seconds:trn_routine_items', 'phase:trn_routine_items'])
   const out: Record<string, unknown[]> = {}
   for (const t of ['trn_exercises', 'trn_exercise_muscles', 'trn_exercise_aliases', 'trn_events', 'trn_blocks', 'trn_routines', 'trn_routine_items', 'trn_goals', 'trn_workouts', 'trn_sets', 'trn_muscle_groups', 'trn_kind_rules']) {
     const c = cols(db, t).filter((x) => !nuevas.has(`${x}:${t}`))
@@ -110,7 +112,7 @@ describe('migración 2006 sobre una base de F3 con datos', () => {
 
     const { db } = await entrenoApp({ dbPath: file, backupsDir: backups })
     expect(fs.readdirSync(backups).filter((f) => f.endsWith('-antes-de-migrar.sqlite'))).toHaveLength(1)
-    expect(db.get<{ v: number }>('SELECT MAX(version) AS v FROM schema_migrations')!.v).toBe(2006)
+    expect(db.get<{ v: number }>('SELECT MAX(version) AS v FROM schema_migrations')!.v).toBe(Math.max(...MIGRATIONS.map((m) => m.version)))
     compruebaColumnasNuevas(db)
     expect(volcadoF3(db)).toEqual(antes)
     expect(estaciones(db)).toEqual(ESTACIONES_ESPERADAS)
@@ -170,9 +172,7 @@ describe('migración 2006 sobre una copia de antes de F3 (solo finanzas)', () =>
 
     const { ctx, db } = await entrenoApp({ dbPath: file, backupsDir: path.join(dir, 'backups') })
     compruebaColumnasNuevas(db)
-    expect(db.all('SELECT version FROM schema_migrations WHERE version >= 2000 ORDER BY version').map((r) => (r as { version: number }).version)).toEqual([
-      2001, 2002, 2003, 2004, 2005, 2006
-    ])
+    expect(db.all('SELECT version FROM schema_migrations WHERE version >= 2000 ORDER BY version').map((r) => (r as { version: number }).version)).toEqual(MIGRATIONS.map((m) => m.version))
     expect(AppState.for(ctx).snap().transactions).toHaveLength(1)
     expect(n(db, 'SELECT COUNT(*) AS n FROM trn_exercises')).toBe(0)
     db.close()

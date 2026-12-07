@@ -11,6 +11,19 @@
 // 3. Las herramientas de acción SOLO proponen: su `plan` no escribe nada. Las propuestas se guardan
 //    en el mensaje final del asistente y se escriben cuando Michael las confirma (`acceptProposal`),
 //    con el `apply` de la herramienta (el mismo servicio que la página, por la cola).
+//
+// F7:
+// - Herramientas por módulo (`toolFilter.ts`): solo se envían las del módulo de la pregunta (y las
+//   `core_*`); en caso de duda, todas. Si el modelo pide una que no se le envió pero existe, se
+//   ejecuta igual y desde ese paso se le envían todas. Si con las de un módulo el primer paso contesta
+//   sin usar ninguna, se repite una vez con todas (por si la pregunta se clasificó mal).
+// - Límite de contexto (`contextBudget.ts`): el historial se recorta por tokens estimados antes de
+//   cada paso, con la proporción caracteres/token calibrada con la respuesta anterior.
+// - Fechas relativas (`fechas.ts`): «hoy», «mañana», «lunes»… se resuelven antes de validar los
+//   argumentos de cualquier herramienta, con la fecha de hoy de la app.
+// - Eventos para ver el progreso: `loading` (esperando el primer trozo; `coldStart` si el modelo no
+//   estaba cargado, según `/api/ps` antes de enviar), `thinking` (razonamiento) y `tool` con su paso
+//   y un resumen breve del resultado.
 import { randomUUID } from 'node:crypto'
 import {
   AI_GROUP_MIN,
@@ -37,9 +50,21 @@ import {
   type LlmToolCall,
   type LlmToolSchema
 } from '@shared/core/ai-types'
+import { addDays } from '@shared/dates'
 import { UserError } from '../errors'
+import {
+  DEFAULT_CHARS_PER_TOKEN,
+  DEFAULT_CONTEXT_TOKENS,
+  calibrateCharsPerToken,
+  fitHistory,
+  historyBudgetTokens,
+  messagesChars,
+  toolsChars
+} from './contextBudget'
+import { RELATIVE_DATE_HELP, resolveDateArgs } from './fechas'
 import { LlmError } from './llmError'
 import { StaleChangeError } from './toolkit'
+import { classifyQuestion, toolsForScope, type ToolScope } from './toolFilter'
 
 /** Tamaño máximo de un resultado de herramienta de turnos anteriores al reenviarlo como contexto. */
 export const AI_HISTORY_TOOL_MAX_CHARS = 1500
@@ -74,6 +99,12 @@ interface Run {
   done: Promise<void>
 }
 
+/** Herramientas de la respuesta en curso: el alcance (módulo) y las que se enviaron en el último paso. */
+interface StepState {
+  scope: ToolScope
+  sent: Set<string>
+}
+
 const WEEKDAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado']
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 
@@ -84,15 +115,36 @@ export function longDate(iso: string): string {
   return `${WEEKDAYS[wd]}, ${d} de ${MONTHS[m - 1]} de ${y}`
 }
 
+const DAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado']
+const dayName = (iso: string) => DAY_NAMES[new Date(`${iso}T12:00:00Z`).getUTCDay()]
+
+/**
+ * «ayer sábado 2026-12-05, hoy domingo 2026-12-06, mañana lunes 2026-12-07, martes 2026-12-08, …»: de
+ * ayer a dentro de seis días. Con la regla de los días de la semana (el próximo, hoy incluido), cada
+ * nombre de la lista es justo la fecha que le corresponde.
+ */
+export function nearbyDays(today: string): string {
+  const out: string[] = []
+  for (let i = -1; i <= 6; i++) {
+    const d = addDays(today, i)
+    const tag = i === -1 ? 'ayer ' : i === 0 ? 'hoy ' : i === 1 ? 'mañana ' : ''
+    out.push(`${tag}${dayName(d)} ${d}`)
+  }
+  return out.join(', ')
+}
+
 /** Prompt de sistema (español de España, con la fecha de hoy). No nombra la app. */
 export function systemPrompt(today: string): string {
   return [
     'Eres un asistente personal que funciona en local, dentro de una aplicación de escritorio con dos secciones:',
     'Finanzas (cuentas, movimientos, presupuestos, objetivos de ahorro y patrimonio) y Entreno (sesiones, plan de la semana, objetivos, récords y rutinas).',
-    `Hoy es ${longDate(today)} (${today}).`,
+    `Hoy es ${longDate(today)} (${today}). Días: ${nearbyDays(today)}.`,
     '',
     'Reglas:',
     '- Responde siempre en español de España, tuteando, de forma breve y clara.',
+    '- No preguntes nunca qué día es: usa la fecha de hoy si no te dice otra.',
+    `- En las herramientas, las fechas pueden ser ${RELATIVE_DATE_HELP}, y los meses AAAA-MM, «este mes» o «el mes pasado». Si una fecha es opcional y te preguntan por hoy, no la pongas.`,
+    '- Un día de la semana sin más («el viernes») es el próximo, hoy incluido (el de la lista de días). Para uno ya pasado («¿qué hice el domingo?» dicho un lunes) usa «el domingo pasado» o su fecha AAAA-MM-DD. Si dudas, pon la fecha AAAA-MM-DD.',
     '- Para cualquier cifra, fecha o dato usa las herramientas. No inventes nada: si no puedes obtener un dato, dilo.',
     '- Los importes, en euros con formato español (1.234,56 €).',
     '- Para encontrar ids (categorías, cuentas, ejercicios, rutinas…) usa las herramientas de listas o de búsqueda.',
@@ -137,6 +189,63 @@ export function toolResultText(result: unknown, max = AI_TOOL_RESULT_MAX_CHARS):
   return clip(s ?? 'null', max)
 }
 
+/** Longitud máxima del resumen de un paso que ve Michael. */
+export const AI_STEP_SUMMARY_MAX = 120
+
+/**
+ * Texto acortado a `max` caracteres para que se lea entero: se corta por el último « · » o espacio que
+ * quepa y se termina en «…» (nunca a mitad de palabra ni con «[resultado recortado]»).
+ */
+export function shortSummary(s: string, max = AI_STEP_SUMMARY_MAX): string {
+  const t = s.replace(/\s+/g, ' ').trim()
+  if (t.length <= max) return t
+  const room = t.slice(0, max - 1)
+  const cut = Math.max(room.lastIndexOf(' · '), room.lastIndexOf(' '))
+  return `${(cut > max / 2 ? room.slice(0, cut) : room).replace(/[\s·,;:]+$/, '')}…`
+}
+
+/** «mesAnterior» → «mes anterior». */
+function humanKey(k: string): string {
+  return k.replace(/([a-záéíóúñ])([A-ZÁÉÍÓÚÑ])/g, '$1 $2').toLowerCase()
+}
+
+/**
+ * Resumen breve del resultado de una herramienta de lectura para la lista de pasos del panel (nunca
+ * el resultado entero). Si la herramienta trae su propio `resumen` (texto, también útil para el
+ * modelo), se usa ese; si no, los totales y las listas que trae («coincidencias: 34 · movimientos: 20»).
+ * Siempre completo y legible, con `AI_STEP_SUMMARY_MAX` caracteres como mucho.
+ */
+export function summarizeToolResult(result: unknown): string {
+  if (result === null || result === undefined) return 'Sin datos'
+  if (Array.isArray(result)) return result.length === 1 ? '1 resultado' : `${result.length} resultados`
+  if (typeof result !== 'object') return shortSummary(String(result))
+  const o = result as Record<string, unknown>
+  if (typeof o.resumen === 'string' && o.resumen.trim()) return shortSummary(o.resumen)
+  const parts: string[] = []
+  for (const k of ['total', 'coincidencias']) if (typeof o[k] === 'number') parts.push(`${humanKey(k)}: ${o[k]}`)
+  for (const [k, v] of Object.entries(o)) {
+    if (parts.length >= 3) break
+    if (Array.isArray(v)) parts.push(`${humanKey(k)}: ${v.length}`)
+  }
+  if (parts.length) return shortSummary(parts.join(' · '))
+  const filled = Object.values(o).filter((v) => v !== null && v !== undefined && v !== '')
+  return filled.length ? 'Datos recibidos' : 'Sin datos'
+}
+
+/** Nombres de las herramientas usadas en los dos últimos turnos ANTERIORES a la última pregunta. */
+export function recentToolNames(messages: readonly AiMessage[]): string[] {
+  const out: string[] = []
+  let users = 0
+  let i = messages.length - 1
+  while (i >= 0 && messages[i].role !== 'user') i--
+  for (i--; i >= 0; i--) {
+    const m = messages[i]
+    if (m.role === 'user' && ++users >= 2) break
+    if (m.role === 'tool' && m.toolName) out.push(m.toolName)
+  }
+  return out
+}
+
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
@@ -154,6 +263,8 @@ export class Assistant<C> {
   private readonly tools: ReadonlyMap<string, AiToolDef<C>>
   private readonly now: () => Date
   private readonly newId: () => string
+  /** Caracteres por token, calibrado con el `promptTokens` de la última respuesta (F7). */
+  private charsPerToken = DEFAULT_CHARS_PER_TOKEN
 
   constructor(private readonly deps: AssistantDeps<C>) {
     const map = new Map<string, AiToolDef<C>>()
@@ -167,9 +278,14 @@ export class Assistant<C> {
     this.newId = deps.newId ?? (() => randomUUID())
   }
 
-  /** Esquemas de las herramientas tal como los recibe el modelo. */
-  toolSchemas(): LlmToolSchema[] {
-    return [...this.tools.values()].map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))
+  /** Esquemas de las herramientas tal como los recibe el modelo (`scope`: solo las de un módulo y las del núcleo). */
+  toolSchemas(scope: ToolScope = 'all'): LlmToolSchema[] {
+    return toolsForScope([...this.tools.values()], scope).map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))
+  }
+
+  /** Caracteres por token con los que se estima ahora el contexto (para pruebas y diagnóstico). */
+  get estimatedCharsPerToken(): number {
+    return this.charsPerToken
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -299,10 +415,12 @@ export class Assistant<C> {
     return `\n\nSugerencias de la app que quiero que me comentes:\n${lines.join('\n')}`
   }
 
-  /** Historial del hilo para el modelo: los últimos mensajes, sin resultados de herramienta huérfanos. */
-  private history(run: Run): LlmMessage[] {
-    const detail = this.deps.store.getThread(run.threadId)
-    const msgs = (detail?.messages ?? []).slice(-AI_HISTORY_MAX_MESSAGES)
+  /**
+   * Historial del hilo para el modelo: los últimos mensajes, sin resultados de herramienta huérfanos.
+   * (Después, antes de cada paso, `fitHistory` lo recorta además por tokens.)
+   */
+  private history(run: Run, all: readonly AiMessage[]): LlmMessage[] {
+    const msgs = all.slice(-AI_HISTORY_MAX_MESSAGES)
     while (msgs.length && msgs[0].role === 'tool') msgs.shift()
     const lastUser = msgs.map((m) => m.role).lastIndexOf('user')
     return msgs.map((m, i): LlmMessage => {
@@ -334,29 +452,79 @@ export class Assistant<C> {
     this.emit({ type: 'start', runId, threadId })
     try {
       const provider = this.deps.provider(run.settings)
-      const schemas = this.toolSchemas()
-      const messages: LlmMessage[] = [{ role: 'system', content: systemPrompt(this.deps.today()) }, ...this.history(run)]
+      const stored = this.deps.store.getThread(threadId)?.messages ?? []
+      const convo: LlmMessage[] = this.history(run, stored)
+      // Herramientas por módulo: la pregunta (con el contexto de sugerencias) y lo usado antes.
+      const lastUser = [...stored].reverse().find((m) => m.role === 'user')
+      const state: StepState = { scope: classifyQuestion(`${lastUser?.content ?? ''}${run.extra ?? ''}`, recentToolNames(stored)), sent: new Set() }
+      const system = systemPrompt(this.deps.today())
+      const noMoreTools = 'Ya no puedes usar más herramientas: responde con lo que tienes.'
+      const contextTokens = provider.contextTokens ?? DEFAULT_CONTEXT_TOKENS
+      const coldStart = await this.isColdStart(provider, run.settings.model, signal)
+      let retried = false
       for (let step = 0; ; step++) {
+        const schemas = this.toolSchemas(state.scope)
         const allowTools = step < AI_MAX_TOOL_STEPS && schemas.length > 0
-        const req = allowTools
-          ? { model: run.settings.model, messages, tools: schemas, think: run.settings.think, signal }
-          : {
-              model: run.settings.model,
-              messages: [...messages, { role: 'system' as const, content: 'Ya no puedes usar más herramientas: responde con lo que tienes.' }],
-              think: run.settings.think,
-              signal
-            }
+        // Primer paso con las herramientas de un solo módulo: si contesta sin usar ninguna, puede que la
+        // pregunta se clasificara mal y se repite con todas. Mientras tanto su texto se retiene (no se
+        // emite) para que Michael no lo vea dos veces; si no hace falta repetir, se emite de golpe.
+        const tentative = step === 0 && !retried && allowTools && schemas.length < this.tools.size
+        let held = ''
+        const tools = allowTools ? schemas : undefined
+        const tail: LlmMessage[] = allowTools ? [] : [{ role: 'system', content: noMoreTools }]
+        const budget = historyBudgetTokens({
+          contextTokens,
+          systemChars: system.length + messagesChars(tail),
+          toolsChars: toolsChars(tools),
+          think: run.settings.think,
+          charsPerToken: this.charsPerToken
+        })
+        const messages: LlmMessage[] = [{ role: 'system', content: system }, ...fitHistory(convo, budget, this.charsPerToken), ...tail]
+        const sentChars = messagesChars(messages) + toolsChars(tools)
+        state.sent = new Set(tools?.map((t) => t.name) ?? [])
+        const req = {
+          model: run.settings.model,
+          messages,
+          ...(tools ? { tools } : {}),
+          think: run.settings.think,
+          keepAlive: run.settings.keepAlive,
+          signal
+        }
         text = ''
         const calls: LlmToolCall[] = []
-        for await (const chunk of provider.chat(req)) {
-          if (signal.aborted) throw new LlmError('aborted', 'Respuesta cancelada.')
-          if (chunk.type === 'delta') {
-            text += chunk.text
-            this.emit({ type: 'delta', runId, threadId, text: chunk.text })
-          } else if (chunk.type === 'toolCalls') calls.push(...chunk.calls)
-          else break
+        let waiting = true
+        const endLoading = () => {
+          if (!waiting) return
+          waiting = false
+          this.emit({ type: 'loading', runId, threadId, state: 'end' })
+        }
+        this.emit({ type: 'loading', runId, threadId, state: 'start', ...(step === 0 && !retried && coldStart !== null ? { coldStart } : {}) })
+        try {
+          for await (const chunk of provider.chat(req)) {
+            if (signal.aborted) throw new LlmError('aborted', 'Respuesta cancelada.')
+            endLoading()
+            if (chunk.type === 'delta') {
+              text += chunk.text
+              if (tentative) held += chunk.text
+              else this.emit({ type: 'delta', runId, threadId, text: chunk.text })
+            } else if (chunk.type === 'thinking') this.emit({ type: 'thinking', runId, threadId, text: chunk.text })
+            else if (chunk.type === 'toolCalls') calls.push(...chunk.calls)
+            else {
+              this.charsPerToken = calibrateCharsPerToken(this.charsPerToken, sentChars, chunk.promptTokens)
+              break
+            }
+          }
+        } finally {
+          endLoading()
         }
         if (signal.aborted) throw new LlmError('aborted', 'Respuesta cancelada.')
+        if (tentative && calls.length === 0) {
+          retried = true
+          state.scope = 'all'
+          step--
+          continue
+        }
+        if (held) this.emit({ type: 'delta', runId, threadId, text: held })
         if (!allowTools || calls.length === 0) break
         // Ids únicos dentro del paso (el proveedor puede no darlos).
         const seen = new Set<string>()
@@ -367,13 +535,13 @@ export class Assistant<C> {
         })
         const saved = await this.deps.store.appendMessage(threadId, { role: 'assistant', content: text, toolCalls: unique })
         if (text.trim()) this.emit({ type: 'message', runId, threadId, message: saved })
-        messages.push({ role: 'assistant', content: text, toolCalls: unique })
+        convo.push({ role: 'assistant', content: text, toolCalls: unique })
         text = ''
         for (const call of unique) {
           if (signal.aborted) throw new LlmError('aborted', 'Respuesta cancelada.')
-          const result = this.runTool(run, call, proposals)
+          const result = this.runTool(run, call, proposals, step + 1, state)
           await this.deps.store.appendMessage(threadId, { role: 'tool', content: result, toolCallId: call.id, toolName: call.name })
-          messages.push({ role: 'tool', content: result, toolCallId: call.id, toolName: call.name })
+          convo.push({ role: 'tool', content: result, toolCallId: call.id, toolName: call.name })
         }
       }
       await this.finish(run, text, proposals)
@@ -414,18 +582,43 @@ export class Assistant<C> {
     this.emit({ type: 'message', runId: run.runId, threadId: run.threadId, message: out })
   }
 
-  /** Ejecuta una herramienta. Nunca lanza: un error vuelve al modelo como texto. */
-  private runTool(run: Run, call: LlmToolCall, proposals: AiProposal[]): string {
-    const tool = this.tools.get(call.name)
-    const base = { runId: run.runId, threadId: run.threadId, name: call.name, label: tool?.label ?? call.name }
-    this.emit({ type: 'tool', ...base, state: 'start' })
+  /**
+   * ¿El modelo no está cargado en memoria? `null` si no se sabe (el proveedor no lo dice o falla):
+   * entonces el panel enseña «Pensando…» en vez de «Cargando el modelo…».
+   */
+  private async isColdStart(provider: LlmProvider, model: string, signal: AbortSignal): Promise<boolean | null> {
+    if (!provider.loadedModels) return null
     try {
-      if (!tool) throw new Error(`La herramienta «${call.name}» no existe.`)
+      const loaded = await provider.loadedModels(signal)
+      return loaded ? !loaded.some((n) => sameModel(n, model)) : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Ejecuta una herramienta. Nunca lanza: un error vuelve al modelo como texto. Antes de validar, las
+   * fechas relativas de los argumentos («hoy», «lunes»…) se pasan a AAAA-MM-DD. Si el modelo pide
+   * una herramienta que existe pero no se le envió (filtro por módulo), se ejecuta igual y desde el
+   * paso siguiente se le envían todas.
+   */
+  private runTool(run: Run, call: LlmToolCall, proposals: AiProposal[], step: number, state: StepState): string {
+    const tool = this.tools.get(call.name)
+    const base = { runId: run.runId, threadId: run.threadId, name: call.name, label: tool?.label ?? call.name, step }
+    this.emit({ type: 'tool', ...base, state: 'start' })
+    if (tool && !state.sent.has(tool.name)) state.scope = 'all'
+    try {
+      if (!tool) throw new Error(`La herramienta «${call.name}» no existe. Usa solo las herramientas que tienes.`)
+      const args = resolveDateArgs(call.arguments, this.deps.today())
       let result: unknown
-      if (tool.kind === 'read') result = tool.run(this.deps.ctx, call.arguments)
-      else {
-        const created = this.makeProposals(run, tool, tool.plan(this.deps.ctx, call.arguments))
+      let summary: string
+      if (tool.kind === 'read') {
+        result = tool.run(this.deps.ctx, args)
+        summary = summarizeToolResult(result)
+      } else {
+        const created = this.makeProposals(run, tool, tool.plan(this.deps.ctx, args))
         proposals.push(...created)
+        summary = created.length ? (created.length === 1 ? '1 propuesta para confirmar' : `${created.length} propuestas para confirmar`) : 'Sin cambios que proponer'
         result = created.length
           ? {
               estado: 'propuesta creada, pendiente de confirmar',
@@ -435,10 +628,10 @@ export class Assistant<C> {
             }
           : { estado: 'sin cambios', motivo: 'Ningún registro cumple lo pedido o ya está así. No se ha creado ninguna propuesta.' }
       }
-      this.emit({ type: 'tool', ...base, state: 'end', ok: true })
+      this.emit({ type: 'tool', ...base, state: 'end', ok: true, summary })
       return toolResultText(result)
     } catch (e) {
-      this.emit({ type: 'tool', ...base, state: 'end', ok: false })
+      this.emit({ type: 'tool', ...base, state: 'end', ok: false, summary: shortSummary(errorMessage(e)) })
       return clip(`Error: ${errorMessage(e)}`, AI_TOOL_RESULT_MAX_CHARS)
     }
   }

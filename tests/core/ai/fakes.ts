@@ -23,8 +23,16 @@ export type Script = (req: LlmChatRequest, call: number) => LlmChunk[] | AsyncIt
 export class FakeProvider implements LlmProvider {
   readonly id = 'fake'
   readonly requests: LlmChatRequest[] = []
-  models: LlmModelInfo[] = [{ name: 'qwen3:8b' }]
+  models: LlmModelInfo[] = [{ name: 'qwen3.5:9b' }]
   listError: Error | null = null
+  /** Ventana de contexto (sin poner: la del orquestador por defecto). */
+  contextTokens?: number
+  /** Modelos cargados en memoria (`null`: el proveedor no sabe decirlo). */
+  loaded: string[] | null = null
+
+  async loadedModels(): Promise<string[] | null> {
+    return this.loaded
+  }
 
   constructor(private readonly script: Script = () => text('Hola.')) {}
 

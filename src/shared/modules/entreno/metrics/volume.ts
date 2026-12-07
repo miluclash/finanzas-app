@@ -4,9 +4,13 @@ import type { WorkoutKind } from '../types'
 import { type CountedSet, type MetricsContext, setBodyweightReps, setLoadKg } from './context'
 import type { ISODate, MuscleGroupFact } from './types'
 import { inRange, minutesBetween, weekKeyOf } from './weeks'
+import { swimPhaseKey } from '../swim'
 
-/** Por qué se agrupa una métrica. Las claves de id van como texto (`'12'`). `year` (clave `YYYY`) la usa el constructor de gráficos. */
-export type Grouping = 'workout' | 'exercise' | 'muscleGroup' | 'week' | 'month' | 'year' | 'day' | 'kind'
+/**
+ * Por qué se agrupa una métrica. Las claves de id van como texto (`'12'`). `year` (clave `YYYY`) y
+ * `swimPhase` (fase de natación, claves de `SWIM_PHASE_KEYS`) las usa el constructor de gráficos.
+ */
+export type Grouping = 'workout' | 'exercise' | 'muscleGroup' | 'week' | 'month' | 'year' | 'day' | 'kind' | 'swimPhase'
 
 export interface SetFilter {
   /** Desde esta fecha (incluida), por el día en que empieza la sesión. */
@@ -59,6 +63,8 @@ export function groupKey(s: CountedSet, by: Grouping): string | null {
       return s.date
     case 'kind':
       return s.workout.kind
+    case 'swimPhase':
+      return swimPhaseKey(s.phase)
   }
 }
 

@@ -4,6 +4,41 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+### F7 Cierre (evolución a panel de vida)
+
+Al abrir tu base por primera vez, la app hace la copia `antes-de-migrar` y crea las tablas nuevas (atajos de Finanzas y campos de natación de Entreno). Tus cifras de Finanzas no cambian.
+
+- **Atajos de movimiento** (Finanzas › Recurrentes › Atajos):
+  - Cada atajo es el nombre estándar de un gasto o ingreso habitual con sus palabras clave. En cuanto escribes una palabra clave en un movimiento nuevo (sin pulsar Intro, da igual mayúsculas o acentos), se rellenan descripción, comercio, categoría, cuenta, importe y recurrente, y aparece «Atajo «X» aplicado» con «Deshacer».
+  - El importe solo se rellena si está vacío.
+  - Las sugerencias del historial juntan las variantes del mismo nombre.
+  - **Unificar nombres** renombra los movimientos antiguos que coinciden con un atajo. Enseña una vista previa en la que puedes desmarcar filas, y solo cambia la descripción y el comercio, nunca los importes.
+  - Los atajos van en las exportaciones (JSON, Excel y CSV) y en las copias. Si borras una categoría o fusionas subcategorías, los atajos pasan a la de destino. Reemplazar con el Excel los borra.
+- **Running**: en las sesiones de tipo Carrera, la distancia, el tiempo y la velocidad se calculan entre sí: escribes dos y sale el tercero. Se ve el ritmo (min/km) por serie y el de la sesión. Hay una métrica nueva, «Velocidad media de carrera».
+- **Natación**:
+  - Series por fase (calentamiento, principal y vuelta a la calma) con metros, descanso y notas. Sin tiempos.
+  - «3 × 400 m» crea las tres filas de golpe.
+  - Aviso para crear los estilos (Crol, Espalda, Braza, Mariposa y Estilos) si no están en tu catálogo.
+  - El detalle de la sesión se agrupa por fase, con los metros de cada una.
+  - Métricas nuevas: metros por estilo y metros por fase.
+- **Rutinas**: distancia, descanso y fase objetivo por ejercicio. El botón **Rellenar con la rutina** carga la rutina en una sesión y pregunta si reemplazar o añadir si ya hay ejercicios.
+- **Asistente**:
+  - Mientras responde ves «Cargando el modelo…», el razonamiento (plegado al terminar) y cada paso con su resumen.
+  - Entiende «hoy», «mañana», «el lunes», «el martes de la semana que viene»… y el prompt le prohíbe pedirte la fecha.
+  - Herramienta nueva para «¿qué entreno toca hoy?».
+  - Solo le llegan las herramientas del módulo de la pregunta (más rápido). Si no acierta, lo vuelve a intentar con todas.
+  - El historial se recorta para que quepa en el contexto del modelo.
+  - Ajustes › Asistente › **Mantener el modelo cargado** (5 min, 10 min, 30 min, 1 h o siempre).
+  - Se quitan los logs de depuración.
+  - `npm run ai:bateria` lanza 21 preguntas reales a tu Ollama para ver si el modelo elige bien.
+- **Paneles**: si sales de un panel en modo editar con cambios sin guardar, la app pregunta antes («Seguir editando» o «Descartar cambios»).
+- **Arreglos**:
+  - El calendario de las fechas ya no corta la columna del domingo; se recoloca siempre dentro de la ventana.
+  - Al reeditar una sesión ya no se pierden las notas de cada serie.
+- **Prueba de extremo a extremo** (`npm run e2e`) de toda la app con datos sintéticos y un Ollama falso: Finanzas, atajos, Hevy, running, natación, rutinas, gráficos, aviso al salir y asistente con propuesta confirmada.
+- **README** reescrito como guía completa.
+- **Dorados**: con permiso de Michael, el dorado real se regeneró sobre la misma copia congelada y las mismas fechas. Solo cambian la versión del esquema de Finanzas (de 1 a 2) y las dos tablas de atajos, que están vacías. La línea base de F0 se guarda en `Finanzas-golden-F0`.
+
 ## 0.7.0 (04/12/2026)
 
 Primera versión con el asistente de IA local (fase F6 de la evolución a panel de vida): un chat con un modelo de Ollama en el panel lateral, que lee tus datos de Finanzas y Entreno y propone cambios que confirmas tú. Para usarlo necesitas Ollama instalado y un modelo descargado (por defecto `qwen3:8b`); se activa en Ajustes › Asistente. Sin Ollama, el resto de la app funciona igual. Al abrir tu base por primera vez, la app hace la copia `antes-de-migrar` y crea las tablas nuevas del asistente; tus datos de Finanzas no cambian.

@@ -1,7 +1,8 @@
 // Ajustes → Asistente: activar o apagar la IA local, elegir modelo, dirección de Ollama, razonamiento,
+// cuánto tiempo sigue el modelo cargado (`keep_alive`, F7),
 // probar la conexión y borrar las conversaciones. Sustituye a la antigua sección de conexión con Claude.
 import { ArrowsClockwise, Trash } from '@phosphor-icons/react'
-import { AI_LOCAL_HOSTS, DEFAULT_AI_SETTINGS, type AiSettings, type AiStatusState } from '@shared/core/ai-types'
+import { AI_KEEP_ALIVE_OPTIONS, AI_LOCAL_HOSTS, DEFAULT_AI_SETTINGS, type AiKeepAlive, type AiSettings, type AiStatusState } from '@shared/core/ai-types'
 import { useState } from 'react'
 import { useAiDeleteAllThreads, useAiSaveSettings, useAiSettings, useAiStatus, useAiThreads } from '../asistente/aiApi'
 import { Aviso, Button, ConfirmDialog, ErrorState, LoadingState, Select, StatusBadge, Switch, TextField, type Tono } from '../ui'
@@ -11,6 +12,15 @@ const ESTADO: Record<AiStatusState, { tono: Tono; texto: string }> = {
   disabled: { tono: 'neutral', texto: 'Desactivado' },
   unreachable: { tono: 'warning', texto: 'No encuentro Ollama' },
   model_missing: { tono: 'warning', texto: 'Falta el modelo' }
+}
+
+/** Opciones de «Mantener el modelo cargado» (`keep_alive` de Ollama). */
+const MANTENER: Record<AiKeepAlive, string> = {
+  '5m': '5 minutos',
+  '10m': '10 minutos (recomendado)',
+  '30m': '30 minutos',
+  '1h': '1 hora',
+  '-1': 'Siempre cargado'
 }
 
 /** Misma regla que el proceso principal: solo direcciones de este equipo. */
@@ -130,9 +140,28 @@ function Formulario({ ajustes, estado }: { ajustes: AiSettings; estado: ReturnTy
         </div>
       </div>
 
-      <Fila titulo="Razonamiento" texto="El modelo piensa antes de contestar. Las respuestas salen más cuidadas, pero tardan bastante más. Apagado va mejor para el día a día.">
+      <Fila titulo="Razonamiento" texto="El modelo piensa antes de contestar (verás su razonamiento plegado en el chat). Las respuestas salen más cuidadas, pero tardan bastante más. Apagado va mejor para el día a día.">
         <Switch checked={ajustes.think} label="Razonamiento" onChange={(v) => guardar.mutate({ think: v })} disabled={guardar.isPending} />
         <span className="t-meta w-20">{ajustes.think ? 'Activado' : 'Apagado'}</span>
+      </Fila>
+
+      <Fila
+        titulo="Mantener el modelo cargado"
+        texto="Cuánto tiempo sigue el modelo en memoria después de responder. Cargado, contesta rápido; si se descarga, la siguiente pregunta tarda más. A cambio, ocupa memoria del equipo mientras tanto."
+      >
+        <Select
+          label="Mantener el modelo cargado"
+          ocultarEtiqueta
+          value={ajustes.keepAlive}
+          disabled={guardar.isPending}
+          onChange={(e) => guardar.mutate({ keepAlive: e.target.value as AiKeepAlive })}
+        >
+          {AI_KEEP_ALIVE_OPTIONS.map((v) => (
+            <option key={v} value={v}>
+              {MANTENER[v]}
+            </option>
+          ))}
+        </Select>
       </Fila>
 
       <div className="flex flex-col gap-3 border-b border-line py-4">

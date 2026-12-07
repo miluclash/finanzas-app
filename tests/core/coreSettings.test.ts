@@ -44,7 +44,7 @@ describe('ajustes del asistente', () => {
     expect(auditorias(db)).toBe(1)
 
     await ajustes.save({ enabled: false, baseUrl: 'http://127.0.0.1:11434/' })
-    expect(ajustes.get()).toEqual({ enabled: false, baseUrl: 'http://127.0.0.1:11434', model: 'llama3.1:8b', think: true })
+    expect(ajustes.get()).toEqual({ enabled: false, baseUrl: 'http://127.0.0.1:11434', model: 'llama3.1:8b', think: true, keepAlive: '10m' })
   })
 
   it('rechaza una URL que no es de este equipo con el mensaje de la validación, sin escribir nada', async () => {

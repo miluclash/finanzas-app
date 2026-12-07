@@ -82,6 +82,61 @@ describe('OllamaProvider', () => {
     expect(sent.tools[0]).toEqual({ type: 'function', function: { name: 'core_metricas_lista', description: 'x', parameters: { type: 'object', properties: {} } } })
   })
 
+  it('keep_alive: el de la petición (-1 como número, el resto como texto) o el del proveedor; por defecto 10m', async () => {
+    handler = (_q, _b, res) => res.end(ndjson({ message: { content: 'ok' }, done: true }))
+    const sent = () => JSON.parse(bodies.at(-1)!.body).keep_alive
+    await collect(new OllamaProvider({ baseUrl: base }).chat(req))
+    expect(sent()).toBe('10m')
+    await collect(new OllamaProvider({ baseUrl: base }).chat({ ...req, keepAlive: '-1' }))
+    expect(sent()).toBe(-1)
+    await collect(new OllamaProvider({ baseUrl: base }).chat({ ...req, keepAlive: '1h' }))
+    expect(sent()).toBe('1h')
+    await collect(new OllamaProvider({ baseUrl: base, keepAlive: '30m' }).chat(req))
+    expect(sent()).toBe('30m')
+  })
+
+  it('razonamiento (message.thinking) como trozos thinking, y loadMs (load_duration en ns) en done', async () => {
+    handler = (_q, _b, res) =>
+      res.end(
+        ndjson(
+          { message: { role: 'assistant', content: '', thinking: 'Pienso ' }, done: false },
+          { message: { role: 'assistant', content: '', thinking: 'un poco.' }, done: false },
+          { message: { role: 'assistant', content: 'Hola.' }, done: false },
+          { message: { content: '' }, done: true, prompt_eval_count: 5, eval_count: 2, load_duration: 2_345_678_901 }
+        )
+      )
+    const chunks = await collect(new OllamaProvider({ baseUrl: base }).chat({ ...req, think: true }))
+    expect(chunks).toEqual([
+      { type: 'thinking', text: 'Pienso ' },
+      { type: 'thinking', text: 'un poco.' },
+      { type: 'delta', text: 'Hola.' },
+      { type: 'done', promptTokens: 5, completionTokens: 2, loadMs: 2346 }
+    ])
+    expect(JSON.parse(bodies.at(-1)!.body).think).toBe(true)
+  })
+
+  it('loadedModels: nombres de /api/ps; null si Ollama no responde o no lo entiende (nunca lanza)', async () => {
+    handler = (q, _b, res) => res.end(q.url === '/api/ps' ? JSON.stringify({ models: [{ name: 'qwen3:8b', model: 'qwen3:8b', size_vram: 1 }] }) : '{}')
+    const p = new OllamaProvider({ baseUrl: base })
+    expect(await p.loadedModels()).toEqual(['qwen3:8b'])
+    expect(bodies.at(-1)!.url).toBe('/api/ps')
+    handler = (_q, _b, res) => res.end(JSON.stringify({ models: [] }))
+    expect(await p.loadedModels()).toEqual([])
+    handler = (_q, _b, res) => res.end('no es json')
+    expect(await p.loadedModels()).toBeNull()
+    handler = (_q, _b, res) => {
+      res.writeHead(404)
+      res.end('404 page not found')
+    }
+    expect(await p.loadedModels()).toBeNull()
+    expect(await new OllamaProvider({ baseUrl: 'http://192.168.1.10:11434' }).loadedModels()).toBeNull()
+  })
+
+  it('contextTokens: la ventana que se pide al modelo (num_ctx)', () => {
+    expect(new OllamaProvider({ baseUrl: base }).contextTokens).toBe(12_288)
+    expect(new OllamaProvider({ baseUrl: base, numCtx: 8192 }).contextTokens).toBe(8192)
+  })
+
   it('convierte el historial al formato de Ollama (llamadas y resultados de herramientas)', () => {
     expect(
       toOllamaMessages([

@@ -255,5 +255,46 @@ CREATE TABLE audit_log (
 );
 CREATE INDEX idx_audit_entity ON audit_log(entity, entity_id);
 `
+  },
+  {
+    // F7: atajos de movimiento. Tablas nuevas con prefijo `fin_` (lo nuevo de Finanzas); no cambia
+    // ninguna tabla existente. Borrar una categoría, subcategoría, cuenta o recurrente que use un
+    // atajo no falla: el atajo pierde ese dato (ON DELETE SET NULL). Las palabras clave se guardan
+    // normalizadas (sin acentos, en minúsculas y con los espacios colapsados) y son únicas entre
+    // todos los atajos. Que la subcategoría sea de la categoría lo comprueba el servicio: un CHECK
+    // aquí podría fallar al borrar una categoría (sus SET NULL no tienen un orden garantizado).
+    version: 2,
+    name: 'finanzas: atajos de movimiento y sus palabras clave',
+    up: `
+CREATE TABLE fin_shortcuts (
+  id TEXT PRIMARY KEY CHECK (length(trim(id)) > 0),
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (length(trim(name)) > 0),
+  merchant TEXT,
+  type TEXT NOT NULL CHECK (type IN ('EXPENSE','INCOME')),
+  category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+  subcategory_id TEXT REFERENCES subcategories(id) ON DELETE SET NULL,
+  account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+  amount_cents INTEGER CHECK (amount_cents IS NULL OR (typeof(amount_cents) = 'integer' AND amount_cents > 0)),
+  recurring_id TEXT REFERENCES recurring_rules(id) ON DELETE SET NULL,
+  ${BOOL('active', 1)},
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_fin_shortcuts_category ON fin_shortcuts(category_id);
+CREATE INDEX idx_fin_shortcuts_subcategory ON fin_shortcuts(subcategory_id);
+CREATE INDEX idx_fin_shortcuts_account ON fin_shortcuts(account_id);
+CREATE INDEX idx_fin_shortcuts_recurring ON fin_shortcuts(recurring_id);
+
+CREATE TABLE fin_shortcut_keywords (
+  shortcut_id TEXT NOT NULL REFERENCES fin_shortcuts(id) ON DELETE CASCADE,
+  keyword TEXT NOT NULL CHECK (length(trim(keyword)) > 0),
+  keyword_norm TEXT NOT NULL UNIQUE CHECK (
+    length(keyword_norm) >= 2 AND keyword_norm = trim(keyword_norm) AND keyword_norm = lower(keyword_norm)
+    AND instr(keyword_norm, '  ') = 0
+  ),
+  PRIMARY KEY (shortcut_id, keyword_norm)
+);
+`
   }
 ]

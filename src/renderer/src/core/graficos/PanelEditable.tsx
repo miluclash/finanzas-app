@@ -30,8 +30,8 @@ import type { CardSize, DashboardCard, DashboardDefault, DashboardId, SavedChart
 import { chartCardId, fixedCardId, mergeDashboard } from '@shared/core/charts/dashboard'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useBlocker } from 'react-router-dom'
 import { useApi, useApiMutation } from '../../lib/api'
-import { toast } from '../../lib/toast'
 import { Button, ConfirmDialog, ErrorState, IconButton, LoadingState, PageHeader, Popover, Select, StatusBadge, cx } from '../ui'
 import { ConstructorGrafico } from './ConstructorGrafico'
 import { GraficoVista } from './GraficoVista'
@@ -116,11 +116,9 @@ export function PanelEditable({ dashboardId, porDefecto, titulo, texto, acciones
     }
   }, [borrador, lista.data, graficos])
 
-  // Salir de la página con cambios sin guardar: la app usa <HashRouter> (sin `useBlocker`), así que no
-  // se puede pedir confirmación antes de navegar; al menos se avisa de que se han descartado.
-  const sinGuardar = useRef(false)
-  sinGuardar.current = !!borrador && JSON.stringify(borrador) !== JSON.stringify(guardadas)
-  useEffect(() => () => void (sinGuardar.current && toast.info('Se han descartado los cambios del panel que no habías guardado.')), [])
+  // Salir de la página con cambios sin guardar: se pide confirmación (solo si cambia la página, no sus parámetros).
+  const sinGuardar = !!borrador && JSON.stringify(borrador) !== JSON.stringify(guardadas)
+  const bloqueo = useBlocker(({ currentLocation, nextLocation }) => sinGuardar && currentLocation.pathname !== nextLocation.pathname)
 
   // Devolver el foco tras cada cambio de la cuadrícula o del modo.
   useEffect(() => {
@@ -400,6 +398,16 @@ export function PanelEditable({ dashboardId, porDefecto, titulo, texto, acciones
             // Un gráfico nuevo solo se crea desde «Añadir tarjeta» (en modo edición): va al borrador.
             if (constructor.chartId == null && editando) anadirGrafico(g)
           }}
+        />
+      )}
+      {bloqueo.state === 'blocked' && (
+        <ConfirmDialog
+          titulo="¿Salir sin guardar el panel?"
+          texto="Has cambiado el panel y no has pulsado «Hecho». Si sales ahora, los cambios se pierden."
+          confirmar="Descartar cambios"
+          textoCancelar="Seguir editando"
+          onCancelar={() => bloqueo.reset()}
+          onConfirmar={() => bloqueo.proceed()}
         />
       )}
       {confirmar?.tipo === 'restaurar' && (

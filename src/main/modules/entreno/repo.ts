@@ -11,6 +11,7 @@ import type {
   LocalDateTime,
   MeasureType,
   SetType,
+  SwimPhase,
   WorkoutBase,
   WorkoutKind,
   WorkoutSource
@@ -56,6 +57,9 @@ export interface SetRow {
   exercise_id: number
   exercise_order: number
   notes: string | null
+  /** F7 (migración 2007). NULL fuera de natación y en lo importado de Hevy. */
+  phase: SwimPhase | null
+  rest_seconds: number | null
 }
 
 export interface ExerciseRow {

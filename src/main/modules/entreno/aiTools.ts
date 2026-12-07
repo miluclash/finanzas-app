@@ -11,7 +11,7 @@
 // importaciones.
 import { z } from 'zod'
 import type { AiChange, AiFieldDiff } from '@shared/core/ai-types'
-import { formatDate, isISODate } from '@shared/dates'
+import { addDays, formatDate } from '@shared/dates'
 import { RECORD_NAMES } from '@shared/modules/entreno/metrics'
 import { mondayOf } from '@shared/modules/entreno/plan'
 import {
@@ -27,6 +27,7 @@ import {
   GOAL_STATUSES,
   GOAL_TYPES,
   SET_TYPES,
+  SWIM_PHASES,
   WORKOUT_KINDS,
   type Exercise,
   type Goal,
@@ -36,6 +37,8 @@ import {
   type MuscleGroup,
   type Routine,
   type RoutineInput,
+  type RoutineItemInput,
+  type SwimPhase,
   type TrainingEvent,
   type TrainingEventInput,
   type WeekPlan,
@@ -49,7 +52,7 @@ import {
 import type { CoreContext } from '../../core/context'
 import type { Db } from '../../core/db'
 import { UserError } from '../../core/errors'
-import { actionTool, fecha, fingerprintOf, limited, norm, params, pct, readTool, resolveByName } from '../../core/ai/toolkit'
+import { actionTool, dateParam, fecha, fingerprintOf, isoDateArg, limited, norm, params, pct, readTool, resolveByName } from '../../core/ai/toolkit'
 import type { AiToolDef } from '../../core/registry'
 import * as blocks from './blocks'
 import * as catalog from './catalog'
@@ -61,7 +64,7 @@ import * as routines from './routines'
 import { entrenoSuggestions } from './suggestions'
 import * as workouts from './workouts'
 
-const isoDate = z.string().refine(isISODate, 'Fecha no válida (AAAA-MM-DD)')
+const isoDate = isoDateArg
 const localDateTime = z.string().refine(isLocalDateTime, 'Fecha y hora no válidas (AAAA-MM-DDTHH:mm)')
 const ref = z.union([z.string().trim().min(1), z.number()])
 const NoArgs = z.object({}).strict()
@@ -92,6 +95,104 @@ const exercise = (db: Db, q: string | number): Exercise => resolveByName(exercis
 const routine = (db: Db, q: string | number): Routine => resolveByName(routines.listRoutines(db), q, (r) => r.id, (r) => r.name, 'el tipo de entreno')
 const group = (db: Db, q: string | number): MuscleGroup => resolveByName(catalog.listMuscleGroups(db), q, (g) => g.id, (g) => g.name, 'el grupo muscular')
 const event = (db: Db, q: string | number): TrainingEvent => resolveByName(blocks.listEvents(db), q, (e) => e.id, (e) => e.name, 'el evento')
+
+/** Estado de un día para el asistente (sin contradicciones entre lo previsto y lo hecho). */
+export type DayState = 'planificada' | 'hecha' | 'parcial' | 'hecho otro entreno' | 'sin hacer' | 'entreno no previsto' | 'descanso' | 'sin plan'
+
+/**
+ * - Con algo previsto: «hecha» si todo está hecho; «parcial» si parte; si nada, «hecho otro entreno» cuando
+ *   ese día se entrenó otra cosa, «sin hacer» si el día ya pasó y «planificada» si no.
+ * - Sin nada previsto: «entreno no previsto» si se entrenó, «sin plan» si la semana no tiene plan y
+ *   «descanso» si lo tiene.
+ */
+export function dayState(previstas: ReadonlyArray<{ hecha: boolean }>, hechas: number, sinPlan: boolean, pasado: boolean): DayState {
+  if (previstas.length) {
+    const hechasPrev = previstas.filter((p) => p.hecha).length
+    if (hechasPrev === previstas.length) return 'hecha'
+    if (hechasPrev > 0) return 'parcial'
+    if (hechas > 0) return 'hecho otro entreno'
+    return pasado ? 'sin hacer' : 'planificada'
+  }
+  if (hechas > 0) return 'entreno no previsto'
+  return sinPlan ? 'sin plan' : 'descanso'
+}
+
+const lista = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} y ${xs.at(-1)}`)
+
+/** «Lunes 07/12/2026 (mañana): toca Fuerza A (18:00).» */
+function dayText(
+  date: string,
+  cuando: string | null,
+  estado: DayState,
+  previstas: ReadonlyArray<{ rutina: string; hora: string | null; hecha: boolean }>,
+  hechas: ReadonlyArray<{ titulo: string | null; tipo: string }>,
+  proxima: { fecha: string; dia: string; rutina: string } | null
+): string {
+  const dia = WEEKDAYS[dayOfWeek(date)]
+  const cab = `${dia[0].toUpperCase()}${dia.slice(1)} ${formatDate(date)}${cuando ? ` (${cuando})` : ''}`
+  const prev = (xs: typeof previstas) => lista(xs.map((p) => `${p.rutina}${p.hora ? ` (${p.hora})` : ''}`))
+  const hecho = lista(hechas.map((h) => h.titulo ?? h.tipo))
+  const pend = previstas.filter((p) => !p.hecha)
+  const sig = proxima ? ` Próxima: ${proxima.rutina}, ${proxima.dia} ${formatDate(proxima.fecha)}.` : ''
+  switch (estado) {
+    case 'planificada':
+      return `${cab}: toca ${prev(previstas)}.`
+    case 'hecha':
+      return `${cab}: hecho ${prev(previstas)}.${sig}`
+    case 'parcial':
+      return `${cab}: hecho ${prev(previstas.filter((p) => p.hecha))}; falta ${prev(pend)}.`
+    case 'hecho otro entreno':
+      return `${cab}: tocaba ${prev(pend)}, aún sin hacer; se hizo ${hecho}.`
+    case 'sin hacer':
+      return `${cab}: tocaba ${prev(pend)} y no se hizo.`
+    case 'entreno no previsto':
+      return `${cab}: no había nada previsto; se hizo ${hecho}.${sig}`
+    case 'descanso':
+      return `${cab}: descanso.${sig}`
+    case 'sin plan':
+      return `${cab}: no hay plan de entreno para esa semana.${sig}`
+  }
+}
+
+/** 1 = lunes … 7 = domingo. */
+const dayOfWeek = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay() || 7
+
+/** Ejercicios previstos de un tipo de entreno (como mucho 20), con los objetivos que tenga cada uno. */
+function plannedExercises(db: Db, routineId: number) {
+  const r = routines.listRoutines(db).find((x) => x.id === routineId)
+  const names = new Map(exercises.listExercises(db).map((e) => [e.id, e.title]))
+  return (r?.items ?? []).slice(0, 20).map((i) => ({
+    ejercicio: names.get(i.exerciseId) ?? i.exerciseId,
+    series: i.targetSets,
+    reps: i.repsMin && i.repsMax && i.repsMin !== i.repsMax ? `${i.repsMin}-${i.repsMax}` : (i.repsMin ?? i.repsMax),
+    rpe: i.targetRpe,
+    ...(i.targetDistanceKm != null ? { metros: Math.round(i.targetDistanceKm * 1000) } : {}),
+    ...(i.targetRestSeconds != null ? { descansoSeg: i.targetRestSeconds } : {}),
+    ...(i.phase ? { fase: PHASE_ARG[i.phase] } : {})
+  }))
+}
+
+/**
+ * Fase de natación para el modelo (en español) ↔ la de la base. En `entreno_rutina_guardar` y en lo que
+ * devuelven las herramientas de lectura, la distancia va en METROS (`metros`) y se guarda en km.
+ */
+const PHASE_ARG: Record<SwimPhase, string> = { WARMUP: 'calentamiento', MAIN: 'principal', COOLDOWN: 'vuelta a la calma' }
+const PHASE_ARGS = SWIM_PHASES.map((p) => PHASE_ARG[p]) as [string, ...string[]]
+const phaseOfArg = (v: string): SwimPhase => SWIM_PHASES.find((p) => PHASE_ARG[p] === v)!
+
+/** Una línea de la rutina en texto: «Crol 4×100 m · descanso 30 s · principal». */
+function routineItemText(names: Map<number, string>, i: RoutineItemInput): string {
+  const reps = i.repsMin && i.repsMax && i.repsMin !== i.repsMax ? `${i.repsMin}-${i.repsMax}` : (i.repsMin ?? i.repsMax ?? null)
+  const metros = i.targetDistanceKm != null ? `${numText(Math.round(i.targetDistanceKm * 100000) / 100)} m` : null
+  const volumen = i.targetSets && metros ? `${i.targetSets}×${metros}` : i.targetSets && reps ? `${i.targetSets}×${reps}` : i.targetSets ? `${i.targetSets} series` : (metros ?? (reps ? `${reps} reps` : null))
+  const partes = [
+    volumen,
+    i.targetRpe != null ? `RPE ${numText(i.targetRpe)}` : null,
+    i.targetRestSeconds != null ? `descanso ${i.targetRestSeconds} s` : null,
+    i.phase ? PHASE_ARG[i.phase] : null
+  ].filter(Boolean)
+  return `${names.get(i.exerciseId) ?? String(i.exerciseId)}${partes.length ? ` ${partes.join(' · ')}` : ''}`
+}
 
 function goalById(db: Db, id: number): Goal {
   const g = goals.listGoals(db).find((x) => x.id === id)
@@ -183,8 +284,8 @@ const readTools: AiToolDef[] = [
     name: 'entreno_semana',
     label: 'Consultando la semana de entreno',
     description:
-      'Semana de entreno (de lunes a domingo) que contiene una fecha (por defecto hoy): cada día con su estado (hecha, hoy, planificada, descanso, sin-hacer), las sesiones previstas y las hechas, y la próxima sesión.',
-    parameters: params({ fecha: { type: 'string', description: 'AAAA-MM-DD (opcional).' } }),
+      'Semana de entreno (de lunes a domingo) que contiene una fecha (sin fecha, la semana de hoy): cada día con su estado (hecha, hoy, planificada, descanso, sin-hacer), las sesiones previstas y las hechas, y la próxima sesión.',
+    parameters: params({ fecha: dateParam('Opcional: por defecto, hoy.') }),
     args: DateArgs,
     run: (ctx, a) => {
       const w = metricsServiceFor(ctx).week(a.fecha ?? ctx.today())
@@ -207,29 +308,63 @@ const readTools: AiToolDef[] = [
   readTool<CoreContext, z.infer<typeof DateArgs>>({
     name: 'entreno_proxima_sesion',
     label: 'Mirando qué te toca',
-    description: 'Responde a «¿qué me toca?»: la próxima sesión prevista sin hacer desde una fecha (por defecto hoy), con su tipo de entreno y sus ejercicios previstos.',
-    parameters: params({ fecha: { type: 'string', description: 'AAAA-MM-DD (opcional).' } }),
+    description:
+      'La próxima sesión prevista SIN HACER desde una fecha (sin fecha, desde hoy), con su tipo de entreno y sus ejercicios previstos. Para «¿qué entreno toca hoy?» usa mejor entreno_dia, que además dice si ya está hecha.',
+    parameters: params({ fecha: dateParam('Opcional: por defecto, hoy.') }),
     args: DateArgs,
     run: (ctx, a) => {
       const n = metricsServiceFor(ctx).next(a.fecha ?? ctx.today())
       if (!n) return { proxima: null, motivo: 'No hay nada planificado en las próximas semanas.' }
-      const r = routines.listRoutines(ctx.db).find((x) => x.id === n.routineId)
-      const names = new Map(exercises.listExercises(ctx.db).map((e) => [e.id, e.title]))
       return {
         proxima: {
           fecha: n.date,
-          dia: WEEKDAYS[new Date(`${n.date}T12:00:00Z`).getUTCDay() || 7],
+          dia: WEEKDAYS[dayOfWeek(n.date)],
           esHoy: n.isToday,
           rutina: n.routineName,
           tipo: n.kind ? KIND_LABEL[n.kind] : null,
           hora: n.time,
-          ejercicios: (r?.items ?? []).slice(0, 20).map((i) => ({
-            ejercicio: names.get(i.exerciseId) ?? i.exerciseId,
-            series: i.targetSets,
-            reps: i.repsMin && i.repsMax && i.repsMin !== i.repsMax ? `${i.repsMin}-${i.repsMax}` : (i.repsMin ?? i.repsMax),
-            rpe: i.targetRpe
-          }))
+          ejercicios: plannedExercises(ctx.db, n.routineId)
         }
+      }
+    }
+  }),
+
+  readTool<CoreContext, z.infer<typeof DateArgs>>({
+    name: 'entreno_dia',
+    label: 'Mirando el entreno del día',
+    description:
+      'Responde a «¿qué entreno me toca hoy?», «¿y mañana?» o «¿qué hice el martes?»: un día (sin fecha, hoy) con su estado (planificada, hecha, parcial, hecho otro entreno, sin hacer, entreno no previsto, descanso o sin plan), lo previsto (tipo de entreno, hora y ejercicios, y si está hecho), las sesiones hechas ese día, un resumen y, si ese día no queda nada por hacer, la próxima sesión.',
+    parameters: params({ fecha: dateParam('Opcional: por defecto, hoy.') }),
+    args: DateArgs,
+    run: (ctx, a) => {
+      const date = a.fecha ?? ctx.today()
+      const today = ctx.today()
+      const svc = metricsServiceFor(ctx)
+      const week = svc.week(date)
+      const day = week.days.find((d) => d.date === date)
+      const previstas = (day?.slots ?? []).map((s) => ({
+        rutina: s.routineName,
+        tipo: s.kind ? KIND_LABEL[s.kind] : null,
+        hora: s.time,
+        hecha: s.doneWorkoutId != null,
+        ...(s.doneWorkoutId != null ? (s.doneDate && s.doneDate !== date ? { hechaEl: s.doneDate } : {}) : { ejercicios: plannedExercises(ctx.db, s.routineId) })
+      }))
+      const hechas = (day?.workouts ?? []).map((x) => ({ id: x.id, titulo: x.title ?? null, tipo: KIND_LABEL[x.kind], hora: x.startTime.slice(11, 16) }))
+      const pendiente = previstas.some((p) => !p.hecha)
+      const n = pendiente ? null : svc.next(date)
+      const estado = dayState(previstas, hechas.length, week.source === 'ninguno', date < today)
+      const cuando = date === today ? 'hoy' : date === addDays(today, 1) ? 'mañana' : date === addDays(today, -1) ? 'ayer' : null
+      const proxima = n ? { fecha: n.date, dia: WEEKDAYS[dayOfWeek(n.date)], rutina: n.routineName, hora: n.time } : null
+      return {
+        fecha: date,
+        dia: WEEKDAYS[dayOfWeek(date)],
+        ...(cuando ? { cuando } : {}),
+        esHoy: date === today,
+        estado,
+        resumen: dayText(date, cuando, estado, previstas, hechas, proxima),
+        previstas,
+        hechas,
+        ...(proxima ? { proxima } : {})
       }
     }
   }),
@@ -241,7 +376,7 @@ const readTools: AiToolDef[] = [
       'Resumen de entreno de una semana, un mes o un bloque (por defecto la semana de hoy): adherencia al plan, volumen, totales, series por grupo muscular, objetivos, HYROX, récords y sesiones recientes.',
     parameters: params({
       periodo: { type: 'string', enum: ['week', 'month', 'block'] },
-      fecha: { type: 'string', description: 'AAAA-MM-DD que elige el periodo (opcional).' }
+      fecha: dateParam('Elige el periodo. Opcional: por defecto, hoy.')
     }),
     args: z.object({ periodo: z.enum(['week', 'month', 'block']).optional(), fecha: isoDate.optional() }).strict(),
     run: (ctx, a) => {
@@ -416,8 +551,8 @@ const readTools: AiToolDef[] = [
     description: 'Sesiones hechas (de Hevy o manuales), de la más reciente a la más antigua, con filtros de texto (título, notas o ejercicio), fechas y tipo. Como mucho 30.',
     parameters: params({
       texto: { type: 'string' },
-      desde: { type: 'string', description: 'AAAA-MM-DD' },
-      hasta: { type: 'string', description: 'AAAA-MM-DD' },
+      desde: dateParam(),
+      hasta: dateParam(),
       tipo: { type: 'string', enum: [...WORKOUT_KINDS] },
       limite: { type: 'integer', description: 'De 1 a 30 (por defecto 10).' }
     }),
@@ -568,7 +703,10 @@ const RoutineArgs = z
             repsMin: z.number().int().positive().nullable().optional(),
             repsMax: z.number().int().positive().nullable().optional(),
             rpe: z.number().min(1).max(10).nullable().optional(),
-            notas: z.string().trim().max(500).nullable().optional()
+            notas: z.string().trim().max(500).nullable().optional(),
+            metros: z.number().positive().max(100_000).nullable().optional(),
+            descansoSeg: z.number().int().min(0).max(3600).nullable().optional(),
+            fase: z.enum(PHASE_ARGS).nullable().optional()
           })
           .strict()
       )
@@ -621,12 +759,12 @@ const actionTools: AiToolDef[] = [
     name: 'entreno_sesion_guardar',
     label: 'Preparando una sesión manual',
     description:
-      'Propone apuntar una sesión manual (sin id) o editar una sesión manual (con id; solo cambia lo que indiques y, si das ejercicios, sustituyen a los que tenía). Las de Hevy no se editan aquí (usa entreno_sesion_datos). Fechas AAAA-MM-DDTHH:mm. NO guarda nada: Michael lo confirma.',
+      'Propone apuntar una sesión manual (sin id) o editar una sesión manual (con id; solo cambia lo que indiques y, si das ejercicios, sustituyen a los que tenía). Las de Hevy no se editan aquí (usa entreno_sesion_datos). Fechas AAAA-MM-DDTHH:mm o «hoy 18:00», «ayer 7:30». NO guarda nada: Michael lo confirma.',
     parameters: params({
       id: { type: 'integer' },
       titulo: { type: 'string' },
-      inicio: { type: 'string', description: 'AAAA-MM-DDTHH:mm' },
-      fin: { type: 'string', description: 'AAAA-MM-DDTHH:mm (opcional)' },
+      inicio: { type: 'string', description: 'AAAA-MM-DDTHH:mm o «hoy 18:00».' },
+      fin: { type: 'string', description: 'AAAA-MM-DDTHH:mm o «hoy 19:15» (opcional).' },
       tipo: { type: 'string', enum: [...WORKOUT_KINDS], description: 'Sin poner: lo deciden las reglas.' },
       esfuerzo: { type: 'integer', description: 'De 1 a 10.' },
       notas: { type: 'string' },
@@ -792,7 +930,7 @@ const actionTools: AiToolDef[] = [
       tipo: { type: 'string', enum: [...GOAL_TYPES] },
       objetivo: { type: 'number' },
       reps: { type: 'integer' },
-      fechaLimite: { type: 'string', description: 'AAAA-MM-DD' },
+      fechaLimite: dateParam(),
       ejercicio: { type: 'string', description: 'Id o nombre.' },
       grupo: { type: 'string', description: 'Id o nombre del grupo muscular.' },
       evento: { type: 'string', description: 'Id o nombre del evento.' },
@@ -892,7 +1030,7 @@ const actionTools: AiToolDef[] = [
     name: 'entreno_evento_guardar',
     label: 'Preparando un evento',
     description: 'Propone crear un evento con fecha (sin id) o cambiar uno (con id). NO guarda nada: Michael lo confirma.',
-    parameters: params({ id: { type: 'integer' }, nombre: { type: 'string' }, fecha: { type: 'string', description: 'AAAA-MM-DD' }, notas: { type: 'string' } }),
+    parameters: params({ id: { type: 'integer' }, nombre: { type: 'string' }, fecha: dateParam(), notas: { type: 'string' } }),
     args: EventArgs,
     plan: (ctx, a) => {
       const before = a.id ? (blocks.listEvents(ctx.db).find((e) => e.id === a.id) ?? null) : null
@@ -939,12 +1077,12 @@ const actionTools: AiToolDef[] = [
       'Propone sustituir el plan de una semana (lunes a domingo) por estas sesiones: cada una con fecha dentro de la semana, tipo de entreno (id o nombre), hora HH:mm opcional y nota. Para un cambio pequeño usa entreno_semana_mover o entreno_semana_quitar. NO guarda nada: Michael lo confirma.',
     parameters: params(
       {
-        semana: { type: 'string', description: 'Lunes de la semana (AAAA-MM-DD).' },
+        semana: { type: 'string', description: 'Lunes de la semana (AAAA-MM-DD), «esta semana» o «la semana que viene».' },
         sesiones: {
           type: 'array',
           items: {
             type: 'object',
-            properties: { fecha: { type: 'string' }, rutina: { type: 'string' }, hora: { type: 'string' }, nota: { type: 'string' } },
+            properties: { fecha: dateParam(), rutina: { type: 'string' }, hora: { type: 'string' }, nota: { type: 'string' } },
             required: ['fecha', 'rutina']
           }
         }
@@ -1004,9 +1142,9 @@ const actionTools: AiToolDef[] = [
       'Propone mover una sesión del plan a otro día de la misma semana. Indica la fecha de origen, la rutina si ese día hay varias, y la fecha de destino. NO cambia nada: Michael lo confirma.',
     parameters: params(
       {
-        desde: { type: 'string', description: 'AAAA-MM-DD' },
+        desde: dateParam(),
         rutina: { type: 'string', description: 'Rutina que se mueve (si ese día hay varias).' },
-        hasta: { type: 'string', description: 'AAAA-MM-DD' },
+        hasta: dateParam(),
         posicion: { type: 'integer', description: 'Posición dentro del día de destino (opcional; por defecto, al final).' }
       },
       ['desde', 'hasta']
@@ -1043,7 +1181,7 @@ const actionTools: AiToolDef[] = [
     name: 'entreno_semana_quitar',
     label: 'Preparando un cambio en el plan',
     description: 'Propone quitar una sesión del plan de la semana (indica la fecha y la rutina si ese día hay varias). NO cambia nada: Michael lo confirma.',
-    parameters: params({ fecha: { type: 'string', description: 'AAAA-MM-DD' }, rutina: { type: 'string' } }, ['fecha']),
+    parameters: params({ fecha: dateParam(), rutina: { type: 'string' } }, ['fecha']),
     args: RemoveArgs,
     plan: (ctx, a) => {
       const db = ctx.db
@@ -1074,7 +1212,7 @@ const actionTools: AiToolDef[] = [
     name: 'entreno_rutina_guardar',
     label: 'Preparando un tipo de entreno',
     description:
-      'Propone crear un tipo de entreno (sin id) o cambiar uno (con id; solo cambia lo que indiques; si das ejercicios, sustituyen a los previstos). NO guarda nada: Michael lo confirma.',
+      'Propone crear un tipo de entreno (sin id) o cambiar uno (con id; solo cambia lo que indiques; si das ejercicios, sustituyen a los previstos). En natación y carrera, cada ejercicio puede llevar metros por serie, descanso en segundos y fase; si no los das, se conservan los que tenía ese ejercicio. NO guarda nada: Michael lo confirma.',
     parameters: params({
       id: { type: 'integer' },
       nombre: { type: 'string' },
@@ -1091,7 +1229,10 @@ const actionTools: AiToolDef[] = [
             repsMin: { type: 'integer' },
             repsMax: { type: 'integer' },
             rpe: { type: 'number' },
-            notas: { type: 'string' }
+            notas: { type: 'string' },
+            metros: { type: ['number', 'null'], description: 'Distancia de cada serie en metros (natación, carrera).' },
+            descansoSeg: { type: ['integer', 'null'], description: 'Descanso tras cada serie, en segundos.' },
+            fase: { type: ['string', 'null'], enum: [...PHASE_ARGS, null], description: 'Fase de natación.' }
           },
           required: ['ejercicio']
         }
@@ -1110,19 +1251,31 @@ const actionTools: AiToolDef[] = [
         description: a.descripcion === undefined ? (before?.description ?? null) : a.descripcion,
         active: a.activa ?? before?.active ?? true
       }
-      if (a.ejercicios)
-        input.items = a.ejercicios.map((e) => ({
-          exerciseId: exercise(db, e.ejercicio).id,
-          targetSets: e.series ?? null,
-          repsMin: e.repsMin ?? null,
-          repsMax: e.repsMax ?? null,
-          targetRpe: e.rpe ?? null,
-          notes: e.notas ?? null
-        }))
+      if (a.ejercicios) {
+        // Metros, descanso y fase que no vengan se conservan: los del mismo ejercicio en la rutina
+        // actual (la 1.ª vez que aparece con la 1.ª que tenía, la 2.ª con la 2.ª…). `null` los quita.
+        const seen = new Map<number, number>()
+        input.items = a.ejercicios.map((e) => {
+          const exerciseId = exercise(db, e.ejercicio).id
+          const k = seen.get(exerciseId) ?? 0
+          seen.set(exerciseId, k + 1)
+          const prev = (before?.items ?? []).filter((i) => i.exerciseId === exerciseId)[k]
+          return {
+            exerciseId,
+            targetSets: e.series ?? null,
+            repsMin: e.repsMin ?? null,
+            repsMax: e.repsMax ?? null,
+            targetRpe: e.rpe ?? null,
+            notes: e.notas ?? null,
+            targetDistanceKm: e.metros === undefined ? (prev?.targetDistanceKm ?? null) : e.metros === null ? null : e.metros / 1000,
+            targetRestSeconds: e.descansoSeg === undefined ? (prev?.targetRestSeconds ?? null) : e.descansoSeg,
+            phase: e.fase === undefined ? (prev?.phase ?? null) : e.fase === null ? null : phaseOfArg(e.fase)
+          }
+        })
+      }
       parseOrThrow(RoutineSchema, input, 'Tipo de entreno')
       const names = new Map(exercises.listExercises(db).map((e) => [e.id, e.title]))
-      const itemsText = (items: Array<{ exerciseId: number }> | undefined) =>
-        items && items.length ? items.map((i) => names.get(i.exerciseId) ?? String(i.exerciseId)).join(', ') : null
+      const itemsText = (items: RoutineItemInput[] | undefined) => (items && items.length ? items.map((i) => routineItemText(names, i)).join('; ') : null)
       const fields = diff<RoutineInput>(before ? { id: before.id, name: before.name, kind: before.kind, description: before.description, active: before.active } : null, input, [
         ['Nombre', (r) => r.name],
         ['Tipo de sesión', (r) => KIND_LABEL[r.kind]],

@@ -350,6 +350,24 @@ CREATE INDEX trn_week_plan_routine ON trn_week_plan(routine_id);
     // Propuesta de estación HYROX para los ejercicios que ya existían. Se aplica una sola vez: si
     // el diccionario de hyrox.ts cambia después, solo afecta a los ejercicios nuevos.
     data: (db) => proposeHyroxStations(db)
+  },
+  {
+    // F7: natación. Fase y descanso por serie, y metros, descanso y fase objetivo en los ejercicios
+    // de una rutina. Solo ALTER TABLE … ADD COLUMN (todas NULL): `trn_v_hevy` no cambia y lo
+    // importado de Hevy queda en NULL. Las fases van escritas aquí (y no generadas desde
+    // SWIM_PHASES) para que el texto de esta migración no cambie nunca; un test comprueba que coinciden.
+    version: 2007,
+    name: 'entreno: fase y descanso por serie, y objetivos de natación en las rutinas',
+    up: `
+ALTER TABLE trn_sets ADD COLUMN phase TEXT CHECK (phase IS NULL OR phase IN ('WARMUP','MAIN','COOLDOWN'));
+ALTER TABLE trn_sets ADD COLUMN rest_seconds INTEGER ${INT('rest_seconds')} CHECK (rest_seconds IS NULL OR rest_seconds >= 0);
+
+ALTER TABLE trn_routine_items ADD COLUMN target_distance_km REAL ${NUM('target_distance_km')}
+  CHECK (target_distance_km IS NULL OR target_distance_km >= 0);
+ALTER TABLE trn_routine_items ADD COLUMN target_rest_seconds INTEGER ${INT('target_rest_seconds')}
+  CHECK (target_rest_seconds IS NULL OR target_rest_seconds >= 0);
+ALTER TABLE trn_routine_items ADD COLUMN phase TEXT CHECK (phase IS NULL OR phase IN ('WARMUP','MAIN','COOLDOWN'));
+`
   }
 ]
 

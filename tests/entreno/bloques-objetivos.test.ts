@@ -218,7 +218,7 @@ describe('exportar y restaurar con las tablas nuevas', () => {
   it('el JSON lleva las tablas nuevas y se restaura igual', async () => {
     const a = await conPlan()
     const exported = exportJsonObject(a.db)
-    expect(exported.schemaVersion).toBe(2006)
+    expect(exported.schemaVersion).toBeGreaterThanOrEqual(2006)
     for (const t of ['trn_routine_aliases', 'trn_base_week', 'trn_base_week_meta', 'trn_week_plan_weeks', 'trn_week_plan'])
       expect((exported.tables as Record<string, unknown[]>)[t].length, t).toBeGreaterThan(0)
     const f = path.join(tmp, 'f4.json')

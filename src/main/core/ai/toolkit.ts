@@ -2,7 +2,7 @@
 // declarar herramientas de lectura y de acción, resolver nombres a ids, formatear importes y
 // recortar listas. No hacen nada por sí solas: las usan `coreTools.ts` y los `aiTools.ts` de cada módulo.
 import { createHash } from 'node:crypto'
-import type { z } from 'zod'
+import { z } from 'zod'
 import type {
   AiActionPlan,
   AiActionToolDef,
@@ -11,8 +11,22 @@ import type {
   AiReadToolDef
 } from '@shared/core/ai-types'
 import { formatEur } from '@shared/money'
-import { formatDate } from '@shared/dates'
+import { formatDate, isISODate } from '@shared/dates'
 import { UserError } from '../errors'
+import { RELATIVE_DATE_HELP } from './fechas'
+
+/**
+ * Fecha AAAA-MM-DD en los argumentos de una herramienta. «hoy», «mañana», «lunes»… llegan ya
+ * resueltos: el orquestador los pasa por `resolveDateArgs` (fechas.ts) antes de validar.
+ */
+export const isoDateArg = z.string().refine(isISODate, `Fecha no válida: usa ${RELATIVE_DATE_HELP}`)
+/** Mes AAAA-MM («este mes», «el mes pasado» y los nombres de mes llegan ya resueltos). */
+export const monthArg = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mes no válido: usa AAAA-MM, «este mes», «el mes pasado» o el nombre del mes')
+
+/** Descripción para el modelo de un parámetro de fecha («AAAA-MM-DD, «hoy»… Opcional: por defecto, hoy.»). */
+export function dateParam(note = ''): Record<string, unknown> {
+  return { type: 'string', description: `AAAA-MM-DD, «hoy», «ayer», «lunes»…${note ? ` ${note}` : ''}` }
+}
 
 /** Valida los argumentos de una herramienta; si no valen, lanza un error que el modelo puede leer. */
 export function parseArgs<T>(schema: z.ZodType<T>, args: unknown, tool: string): T {
