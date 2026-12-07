@@ -4,6 +4,29 @@ Registro de incidencias encontradas al usar la app: qué pasó, cómo se diagnos
 
 ---
 
+## Eficacia del asistente con `qwen3.5:9b` (07/12/2026)
+
+**Estado:** aceptado para la 1.0. Se mejorará en un parche después de la 1.0 (decisión de Michael).
+
+### Resultado de `npm run ai:bateria`
+
+- **Prueba**: rama `evolucion/f7-cierre`, base sintética, `qwen3.5:9b` en la RTX 5060 de Michael, sin razonamiento.
+- **Aciertos: 20/22**. Finanzas 10/10, Entreno 8/9 y mixtas 2/3.
+- **Tiempos**:
+  - respuesta completa: mediana 6,2 s y máximo 23,5 s (evolución del patrimonio);
+  - primer trozo de texto: mediana 1,6 s;
+  - ningún error.
+- `gemma4:e2b` (Michael, a mano) daba respuestas sin sentido, como repetir la pregunta: es demasiado pequeño para 40 herramientas.
+
+### Pendiente
+
+- [ ] **«Mueve la sesión de mañana al sábado»**: el modelo consulta `entreno_dia`, pero no llega a proponer el cambio con `entreno_semana_mover`. Hay que revisar la descripción de la herramienta de mover para que acepte «mañana» y un día de destino directamente, o indicar en el prompt que, tras leer, debe proponer el cambio.
+- [ ] **Preguntas mixtas** («¿Cuánto me gasto al mes en el gimnasio y cuántas veces voy?»): solo responde la parte de dinero y olvida la de entreno. Habría que pedir en el prompt que responda a todas las partes de la pregunta, o detectar las preguntas de dos módulos.
+- [ ] **«¿Cuál es mi récord en press banca?»**: acierta, pero en 6 pasos (busca el ejercicio 4 veces) y tarda 20 s. Hay que hacer que `entreno_records` acepte el nombre del ejercicio sin búsqueda previa, o mejorar lo que devuelve `entreno_ejercicios`.
+- [ ] **Evolución del patrimonio**: 23,5 s. Hay que revisar el tamaño de lo que devuelve `finanzas_patrimonio`.
+
+---
+
 ## Rendimiento del modelo local (04/12/2026)
 
 **Estado:** casi todo resuelto en F7; queda medir los tiempos con `npm run ai:bateria`.
