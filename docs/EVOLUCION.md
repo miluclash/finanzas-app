@@ -372,16 +372,13 @@ La sesión principal (orquestador) va con **Opus 5.5** (desde F2; en F0 y F1 fue
 
 ## 12. Pendiente de Michael
 
-- Probar F7 en Windows y ejecutar `npm run ai:bateria` con su modelo (con `FINANZAS_DATA_DIR` de prueba) para ver si el modelo elige bien las herramientas.
 - Clasificar en Ejercicios los ejercicios de natación que vengan de Hevy (categoría Natación) y, si su ejercicio de running está como «Peso y reps», cambiarlo a «Distancia y tiempo».
 
-## 13. Estado (06/12/2026)
+## 13. Estado (07/12/2026)
 
-- **Hechas**:
-  - F0 a F6 en `main`. **Publicada la 0.7.0** (con el asistente local).
-  - F7 cierre en la rama `evolucion/f7-cierre` (§3.9), pendiente de que Michael la pruebe en Windows y haga el merge.
+- **Hechas**: F0 a F7 en `main`. Versión **1.0.0** preparada en la rama `version/1.0.0`; falta que Michael haga el merge y pulse «Run workflow». Con ella se cierra la evolución.
 - **Siguiente**:
-  - Versión **1.0.0** cuando Michael la pida (rama `version/1.0.0`).
-  - Después, el parche de cambio de nombre (`docs/NOMBRE_APP.md`).
+  - Parche de eficacia del asistente (pendientes de `docs/PROBLEMAS.md`, batería del 07/12/2026).
+  - Parche de cambio de nombre (`docs/NOMBRE_APP.md`).
   - Más adelante, la fase de alertas en el móvil (§10).
 - **Qué queda abierto**: los pendientes de §3.9 y `docs/PROBLEMAS.md`.

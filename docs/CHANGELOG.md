@@ -4,6 +4,23 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+## 1.0.0 (07/12/2026)
+
+Cierre de la evolución de Finanzas a panel de vida (fases F0 a F7). La app reúne ahora:
+- **Finanzas**, con su lógica de siempre;
+- **Entreno**, con sesiones de Hevy o a mano, plan semanal, objetivos, récords, running y natación;
+- **gráficos y paneles** que montas tú;
+- un **asistente de IA local** con Ollama (por defecto `qwen3.5:9b`) que propone cambios que confirmas tú.
+
+Todo se guarda en tu equipo.
+
+Al abrir tu base por primera vez con esta versión:
+- la app hace la copia `antes-de-migrar`;
+- crea las tablas de atajos y los campos de natación;
+- tus cifras de Finanzas no cambian.
+
+Si ya tenías guardado un modelo en Ajustes › Asistente, se mantiene.
+
 ### F7 Cierre (evolución a panel de vida)
 
 Al abrir tu base por primera vez, la app hace la copia `antes-de-migrar` y crea las tablas nuevas (atajos de Finanzas y campos de natación de Entreno). Tus cifras de Finanzas no cambian.
