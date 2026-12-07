@@ -9,7 +9,7 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 Al abrir tu base por primera vez, la app hace la copia `antes-de-migrar` y crea las tablas nuevas (atajos de Finanzas y campos de natación de Entreno). Tus cifras de Finanzas no cambian.
 
 - **Atajos de movimiento** (Finanzas › Recurrentes › Atajos):
-  - Cada atajo es el nombre estándar de un gasto o ingreso habitual con sus palabras clave. Al escribir una palabra clave en un movimiento nuevo, se rellenan descripción, comercio, categoría, cuenta, importe y recurrente.
+  - Cada atajo es el nombre estándar de un gasto o ingreso habitual con sus palabras clave. En cuanto escribes una palabra clave en un movimiento nuevo (sin pulsar Intro, da igual mayúsculas o acentos), se rellenan descripción, comercio, categoría, cuenta, importe y recurrente, y aparece «Atajo «X» aplicado» con «Deshacer».
   - El importe solo se rellena si está vacío.
   - Las sugerencias del historial juntan las variantes del mismo nombre.
   - **Unificar nombres** renombra los movimientos antiguos que coinciden con un atajo. Enseña una vista previa en la que puedes desmarcar filas, y solo cambia la descripción y el comercio, nunca los importes.

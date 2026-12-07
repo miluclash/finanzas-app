@@ -181,6 +181,7 @@ function TxModal({
   const [intentado, setIntentado] = useState(false)
   const [confirmar, setConfirmar] = useState<'anular' | 'eliminar' | null>(null)
   const importeRef = useRef<HTMLInputElement>(null)
+  const conceptoRef = useRef<HTMLInputElement>(null)
   const { hecho, terminar } = useCierreTrasGuardar(onClose)
   const uid = useId()
 
@@ -262,6 +263,8 @@ function TxModal({
   /** Aplicación de un atajo por palabra clave en curso: guardar espera a que termine. */
   const aplicando = useRef<Promise<boolean> | null>(null)
   const [envioPendiente, setEnvioPendiente] = useState<boolean | null>(null)
+  /** Atajo aplicado por palabra clave o elegido de la lista, con lo que había antes para poder deshacerlo. */
+  const [aplicado, setAplicado] = useState<{ nombre: string; antes: { description: string; type: TxType; accountId: string; amount: number | null; categoryId: string; subcategoryId: string; newSub: string | null; merchant: string; recurringId: string; more: boolean } } | null>(null)
 
   // Gastos candidatos para enlazar un reembolso
   const refundCandidates = useApi(
@@ -338,6 +341,8 @@ function TxModal({
 
   const elegirSugerencia = (s: TxSuggestion, enfocar = true) => {
     const p = s.prefill
+    // Para «Deshacer»: cómo estaba el formulario antes de aplicar el atajo
+    if (!id && s.kind === 'shortcut') setAplicado({ nombre: s.label, antes: { description, type, accountId, amount: importeActual.current, categoryId, subcategoryId, newSub, merchant, recurringId, more } })
     eligio.current = true
     setDescription(p.description)
     if (['EXPENSE', 'INCOME', 'REFUND'].includes(p.type)) setType(p.type as TxType)
@@ -376,13 +381,42 @@ function TxModal({
     elegirSugerencia(hit, enfocar)
     return true
   }
-  /** Al salir del campo: se aplica el atajo antes de poder guardar (guardar espera a `aplicando`). */
+  /** Aplica el atajo si el texto es una palabra clave; guardar espera a `aplicando`. Una sola aplicación a la vez. */
   const aplicarAlSalir = () => {
+    if (aplicando.current) return aplicando.current
     const p = aplicarPalabraClave(false)
     aplicando.current = p
     void p.finally(() => {
       if (aplicando.current === p) aplicando.current = null
     })
+    return p
+  }
+  // Al escribir una palabra clave exacta, el atajo se aplica tras una pausa corta (sin tener que salir del campo)
+  useEffect(() => {
+    // Solo mientras se escribe en el campo (no al abrir con una descripción ya puesta)
+    if (id || !focusDesc || eligio.current || description.trim().length < 2) return
+    const t = window.setTimeout(() => void aplicarAlSalir(), 300)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [description, focusDesc])
+  const deshacerAtajo = () => {
+    if (!aplicado) return
+    const a = aplicado.antes
+    eligio.current = true // el texto vuelve a ser la palabra clave: no se reaplica hasta que se escriba otra cosa
+    atajoAplicado.current = null
+    setDescription(a.description)
+    setType(a.type)
+    setAccountId(a.accountId)
+    setAmount(a.amount)
+    setCategoryId(a.categoryId)
+    setSubcategoryId(a.subcategoryId)
+    setNewSub(a.newSub)
+    setMerchant(a.merchant)
+    setRecurringId(a.recurringId)
+    setMore(a.more)
+    setAplicado(null)
+    // El botón desaparece: el foco vuelve al campo para no perderlo
+    conceptoRef.current?.focus()
   }
 
   if (id && existing?.investmentOpId) {
@@ -506,13 +540,15 @@ function TxModal({
             )}
             <div className="relative">
               <TextField
+                ref={conceptoRef}
                 label="Concepto"
                 value={description}
-                onChange={(e) => (eligio.current = false, setDescription(e.target.value))}
+                onChange={(e) => (eligio.current = false, setAplicado(null), setFocusDesc(true), setDescription(e.target.value))}
                 onFocus={() => setFocusDesc(true)}
                 onBlur={() => {
                   aplicarAlSalir()
-                  setTimeout(() => setFocusDesc(false), 150)
+                  // Si el foco vuelve al campo antes de los 150 ms (p. ej. tras «Deshacer»), la lista sigue activa
+                  setTimeout(() => document.activeElement !== conceptoRef.current && setFocusDesc(false), 150)
                 }}
                 onKeyDown={(e) => {
                   if (sugerencias.length) {
@@ -588,6 +624,15 @@ function TxModal({
                     )
                   })}
                 </ul>
+              )}
+              {aplicado && (
+                <div role="status" className="t-label mt-2 flex flex-wrap items-center gap-2">
+                  <Lightning size={14} weight="fill" className="text-accent-text" aria-hidden />
+                  <span>Atajo «{aplicado.nombre}» aplicado</span>
+                  <Button size="sm" variant="ghost" onClick={deshacerAtajo}>
+                    Deshacer
+                  </Button>
+                </div>
               )}
             </div>
             <div className="grid gap-4 sm:grid-cols-2">

@@ -281,19 +281,30 @@ for (const t of txDespues) {
 assert.equal(txDespues.length, txAntes.length)
 assert.equal(JSON.stringify(await datos('finanzas:accounts.list')), cuentasAntes, 'los saldos no cambian')
 
-// Editor de movimientos: la palabra clave + Intro rellena categoría, cuenta, importe y recurrente
+// Editor de movimientos: escribir la palabra clave (sin Intro ni salir del campo) aplica el atajo tras una pausa corta
 await ir('#/finanzas/movimientos')
 await win.keyboard.press('n')
 await win.getByRole('dialog', { name: 'Nuevo gasto' }).waitFor()
 const nuevoTx = dialogo()
 await nuevoTx.getByRole('combobox', { name: 'Concepto' }).fill(KW)
-await nuevoTx.getByRole('listbox', { name: 'Sugerencias: atajos e historial' }).waitFor()
-await shot('19-sugerencias-atajo')
-await nuevoTx.getByRole('combobox', { name: 'Concepto' }).press('Enter')
-await win.waitForTimeout(500)
+// La lista sale mientras se escribe y se cierra sola al aplicarse el atajo (~300 ms): no se exige para no depender del reloj
+await nuevoTx.getByRole('listbox', { name: 'Sugerencias: atajos e historial' }).waitFor({ timeout: 1500 }).then(() => shot('19-sugerencias-atajo')).catch(() => {})
+await nuevoTx.getByText(/Atajo «.+» aplicado/).waitFor()
+assert.equal(await nuevoTx.getByRole('combobox', { name: 'Concepto' }).inputValue(), 'Súper e2e', 'la descripción pasa al nombre estándar')
 assert.equal(await nuevoTx.locator('input[inputmode="decimal"]').first().inputValue(), '7,50', 'el importe del atajo se rellena')
 assert.equal(await nuevoTx.getByLabel('Categoría', { exact: true }).inputValue(), atajo.categoryId, 'y la categoría')
 await shot('20-atajo-aplicado')
+// Deshacer devuelve el formulario a como estaba (y no se vuelve a aplicar solo), y se puede escribir otra vez
+await nuevoTx.getByRole('button', { name: 'Deshacer' }).click()
+assert.equal(await nuevoTx.getByRole('combobox', { name: 'Concepto' }).inputValue(), KW, 'Deshacer devuelve lo escrito')
+assert.equal(await nuevoTx.locator('input[inputmode="decimal"]').first().inputValue(), '', 'y deja el importe vacío')
+await win.waitForTimeout(700)
+assert.equal(await nuevoTx.getByText(/Atajo «.+» aplicado/).count(), 0, 'no se reaplica solo')
+await nuevoTx.getByRole('combobox', { name: 'Concepto' }).fill('')
+await nuevoTx.getByRole('combobox', { name: 'Concepto' }).fill(KW)
+await nuevoTx.getByText(/Atajo «.+» aplicado/).waitFor()
+// La validación en vivo del formulario va con 250 ms de retraso: se espera antes de guardar
+await win.waitForTimeout(700)
 const idsAntes = new Set(txDespues.map((t) => t.id))
 await nuevoTx.getByRole('button', { name: 'Guardar', exact: true }).click()
 await dialogo().waitFor({ state: 'detached' })
