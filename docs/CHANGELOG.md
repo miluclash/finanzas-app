@@ -4,6 +4,8 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+## 1.0.1 (12/12/2026)
+
 ### Sugerencias de movimientos: separadas por tipo
 
 - Al escribir la descripción de un movimiento, un mismo nombre usado como gasto y como ingreso (por ejemplo «Bizum») sale como dos sugerencias, cada una con su tipo. Antes salía una sola, que rellenaba el tipo del último movimiento: un Bizum recibido podía acabar guardado como gasto.
