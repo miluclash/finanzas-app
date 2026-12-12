@@ -37638,7 +37638,8 @@
     "taxCents": 0,
     "description": "Card Top up",
     "kind": "DEPOSIT",
-    "duplicate": false
+    "duplicate": false,
+    "manualMatch": false
    },
    {
     "id": "t2",
@@ -37653,7 +37654,8 @@
     "taxCents": 0,
     "description": "Buy trade IE00BJ0KDQ92 Xtrackers (IE) Plc - Xtrackers MSCI World UCITS ETF 1C, quantity: 0.5",
     "kind": "BUY",
-    "duplicate": false
+    "duplicate": false,
+    "manualMatch": false
    },
    {
     "id": "t3",
@@ -37668,7 +37670,8 @@
     "taxCents": 0,
     "description": "Buy trade US1667641005 CHEVRON, quantity: 0.2",
     "kind": "BUY",
-    "duplicate": false
+    "duplicate": false,
+    "manualMatch": false
    },
    {
     "id": "t4",
@@ -37683,7 +37686,8 @@
     "taxCents": 6,
     "description": "Cash Dividend",
     "kind": "DIVIDEND",
-    "duplicate": false
+    "duplicate": false,
+    "manualMatch": false
    },
    {
     "id": "t5",
@@ -37698,7 +37702,8 @@
     "taxCents": 0,
     "description": "Interest",
     "kind": "INTEREST",
-    "duplicate": false
+    "duplicate": false,
+    "manualMatch": false
    }
   ],
   "skipped": [

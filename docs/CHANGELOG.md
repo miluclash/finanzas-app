@@ -4,6 +4,13 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+### Importador de Trade Republic: no duplica lo apuntado a mano
+
+- Al importar el CSV, las compras y ventas que ya estaban apuntadas a mano (sin la marca `[TR:…]`) se detectan y no se vuelven a crear. Coinciden si tienen la misma fecha, el mismo activo (ISIN) y el mismo precio y si las unidades suman lo mismo, aunque Trade Republic parta la compra en dos filas.
+- Los dividendos y los intereses apuntados a mano se detectan por fecha, tipo, activo e importe.
+- En la vista previa aparecen como «ya estaba apuntada a mano».
+- Se ha regenerado el dorado sintético: la vista previa tiene un campo nuevo (`manualMatch`), y ninguna cifra cambia.
+
 ## 1.0.0 (07/12/2026)
 
 Cierre de la evolución de Finanzas a panel de vida (fases F0 a F7). La app reúne ahora:

@@ -128,7 +128,7 @@ export function TradeRepublicImportModal({ preview: p, onClose }: { preview: TrP
                     <td className="tnum">{formatDate(r.date)}</td>
                     <td>
                       {LABEL[r.kind]} {r.name ?? ''}
-                      {r.duplicate && <span className="t-meta ml-2">(ya importada)</span>}
+                      {r.duplicate && <span className="t-meta ml-2">{r.manualMatch ? '(ya estaba apuntada a mano)' : '(ya importada)'}</span>}
                     </td>
                     <td className="tnum text-right">{r.quantity ? nf(r.quantity) : ''}</td>
                     <td className="tnum text-right">

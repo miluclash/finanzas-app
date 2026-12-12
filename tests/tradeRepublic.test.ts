@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { allBalances } from '../src/shared/modules/finanzas/ledger'
 import { portfolioSummary } from '../src/shared/modules/finanzas/investments'
 import { applyTradeRepublic, parseCsv, previewTradeRepublicText } from '../src/main/modules/finanzas/importTradeRepublic'
+import { saveInstrument, saveOp } from '../src/main/modules/finanzas/investments'
 import { account, escribir, memoryApp } from './helpers'
 
 const sample = fs.readFileSync(path.join(__dirname, 'fixtures/tr-sample.csv'), 'utf8')
@@ -55,5 +56,39 @@ describe('importador de Trade Republic', () => {
     expect(broker.initialContributionsCents).toBe(10100)
     expect(allBalances(ctx).find((b) => b.accountId === santander.id)!.balanceCents).toBe(0)
     expect(allBalances(ctx).find((b) => b.accountId === broker.id)!.cashCents).toBe(2816)
+  })
+
+  it('no duplica lo que ya estaba apuntado a mano (aunque el CSV parta la compra en dos filas)', async () => {
+    const s = await memoryApp()
+    const santander = account(s, { name: 'Santander', openingBalanceCents: 100000, openingDate: '2026-06-01' })
+    const broker = account(s, { name: 'Trade Republic', type: 'INVESTMENT', openingBalanceCents: 0, openingDate: '2026-06-01' })
+    escribir(s, () => {
+      const world = saveInstrument(s, { name: 'World', isin: 'IE00BJ0KDQ92', assetClass: 'ETF', currency: 'EUR', accountId: broker.id, active: true })
+      saveOp(s, { date: '2026-06-03', accountId: broker.id, instrumentId: world.id, type: 'BUY', quantity: '0.5', price: '100', amountCents: null, feeCents: 100, taxCents: 0, affectsCash: true, notes: null })
+      saveOp(s, { date: '2026-08-01', accountId: broker.id, instrumentId: null, type: 'INTEREST', quantity: null, price: null, amountCents: 1, feeCents: 0, taxCents: 0, affectsCash: true, notes: null })
+    })
+    // el CSV parte la compra de 0,5 en 0,3 + 0,2
+    const split = sample.replace(
+      /^(.*"BUY","FUND".*?)"0\.5","100\.00","-50\.00"(.*)"t2"(.*)$/m,
+      (_m, a, b, c) => `${a}"0.3","100.00","-30.00"${b}"t2a"${c}\n${a}"0.2","100.00","-20.00"${b}"t2b"${c}`
+    )
+    const p = previewTradeRepublicText(s, split, 'x.csv')
+    expect(p.rows.filter((r) => r.manualMatch).map((r) => r.id)).toEqual(['t2a', 't2b', 't5'])
+    expect(p.rows.find((r) => r.id === 't3')!.duplicate).toBe(false)
+    const r = escribir(s, () => applyTradeRepublic(s, p.token, { brokerAccountId: broker.id, sourceAccountId: santander.id }))
+    expect(r.created).toBe(3)
+    expect(r.skippedDuplicates).toBe(3)
+    expect(s.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM investment_ops WHERE type = 'BUY'")!.n).toBe(2)
+  })
+
+  it('una compra a mano con otras unidades no tapa la del CSV', async () => {
+    const s = await memoryApp()
+    const broker = account(s, { name: 'Trade Republic', type: 'INVESTMENT', openingBalanceCents: 0, openingDate: '2026-06-01' })
+    escribir(s, () => {
+      const world = saveInstrument(s, { name: 'World', isin: 'IE00BJ0KDQ92', assetClass: 'ETF', currency: 'EUR', accountId: broker.id, active: true })
+      saveOp(s, { date: '2026-06-03', accountId: broker.id, instrumentId: world.id, type: 'BUY', quantity: '0.4', price: '100', amountCents: null, feeCents: 100, taxCents: 0, affectsCash: true, notes: null })
+    })
+    const p = previewTradeRepublicText(s, sample, 'x.csv')
+    expect(p.rows.some((r) => r.manualMatch)).toBe(false)
   })
 })
