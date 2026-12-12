@@ -237,6 +237,18 @@ describe('normalización', () => {
 })
 
 describe('sugerencias agrupadas (finanzas:tx.suggestGrouped)', () => {
+  it('mismo nombre con distinto tipo sale por separado (un Bizum recibido no se rellena como gasto)', async () => {
+    const { s, h, cuenta } = await app()
+
+    tx(s, { accountId: cuenta.id, amountCents: 1000, type: 'INCOME', description: 'Bizum', date: '2026-10-01' })
+    tx(s, { accountId: cuenta.id, amountCents: -340, description: 'Bizum', date: '2026-10-20' })
+    const sug = h['finanzas:tx.suggestGrouped']('bizum')
+    expect(sug.map((x) => [x.label, x.prefill.type]).sort()).toEqual([
+      ['Bizum', 'EXPENSE'],
+      ['Bizum', 'INCOME']
+    ])
+  })
+
   it('atajos primero, variantes juntas, lo que cubre un atajo no sale aparte, mismas exclusiones y como mucho 8', async () => {
     const { s, h, cuenta, ahorro } = await app()
     const subs = cat(s, 'Suscripciones')

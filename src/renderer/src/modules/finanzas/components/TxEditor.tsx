@@ -251,7 +251,10 @@ function TxModal({
   const [sugIdx, setSugIdx] = useState(-1)
   // Los atajos primero y luego el historial con las variantes agrupadas (`tx.suggest` sigue existiendo, pero esto ya no lo usa)
   const sugg = useApi('finanzas:tx.suggestGrouped', [description], { enabled: focusDesc && !id && description.trim().length >= 2 })
-  const sugerencias: TxSuggestion[] = focusDesc ? (sugg.data ?? []) : []
+  // Primero las del tipo que ya está elegido en el formulario (orden estable en lo demás)
+  const sugerencias: TxSuggestion[] = focusDesc
+    ? [...(sugg.data ?? [])].sort((a, b) => (a.prefill.type === type ? 0 : 1) - (b.prefill.type === type ? 0 : 1))
+    : []
   useEffect(() => setSugIdx(-1), [description])
   /** Atajo ya aplicado en este formulario: una palabra clave no vuelve a pisar lo que se haya cambiado después. */
   const atajoAplicado = useRef<string | null>(null)
@@ -591,7 +594,7 @@ function TxModal({
                     const p = s.prefill
                     const detalle = [p.categoryId ? maps.category.get(p.categoryId)?.name : null, p.amountCents !== null ? formatEur(p.amountCents) : null].filter(Boolean).join(' · ')
                     return (
-                      <li key={`${s.kind}:${s.shortcutId ?? s.label}`} role="option" aria-selected={i === sugIdx}>
+                      <li key={`${s.kind}:${s.shortcutId ?? s.label}:${p.type}`} role="option" aria-selected={i === sugIdx}>
                         <button
                           type="button"
                           tabIndex={-1}
@@ -609,6 +612,7 @@ function TxModal({
                                 </Tag>
                               )}
                               <span className="truncate">{s.label}</span>
+                              <Tag tono={p.type === 'EXPENSE' ? undefined : 'info'}>{TX_TYPE_LABEL[p.type]}</Tag>
                             </span>
                             <span className="t-meta shrink-0">{detalle}</span>
                           </span>

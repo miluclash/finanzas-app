@@ -4,6 +4,11 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+### Sugerencias de movimientos: separadas por tipo
+
+- Al escribir la descripción de un movimiento, un mismo nombre usado como gasto y como ingreso (por ejemplo «Bizum») sale como dos sugerencias, cada una con su tipo. Antes salía una sola, que rellenaba el tipo del último movimiento: un Bizum recibido podía acabar guardado como gasto.
+- Cada sugerencia muestra su tipo (Gasto, Ingreso o Reembolso), y salen primero las del tipo que ya tiene elegido el formulario.
+
 ### Importador de Trade Republic: no duplica lo apuntado a mano
 
 - Al importar el CSV, las compras y ventas que ya estaban apuntadas a mano (sin la marca `[TR:…]`) se detectan y no se vuelven a crear. Coinciden si tienen la misma fecha, el mismo activo (ISIN) y el mismo precio y si las unidades suman lo mismo, aunque Trade Republic parta la compra en dos filas.
