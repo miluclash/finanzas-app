@@ -389,7 +389,9 @@ export function suggestGrouped(s: AppState, text: string): TxSuggestion[] {
       if (!hits.has(sc.id)) hits.set(sc.id, { sc, rank: 5, keyword: null })
       continue
     }
-    const key = p.g || p.d
+    // Mismo nombre pero distinto tipo (p. ej. un Bizum enviado y uno recibido) van por separado:
+    // si no, la sugerencia rellenaría el tipo del último y un ingreso podría acabar como gasto.
+    const key = `${p.g || p.d}|${p.t.type}`
     const list = groups.get(key)
     if (list) list.push(p.t)
     else groups.set(key, [p.t])
