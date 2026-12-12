@@ -32,6 +32,8 @@ export interface TrRow {
 
 export interface TrPreviewRow extends TrRow {
   duplicate: boolean
+  /** ya estaba apuntada a mano (sin marca [TR:…]): misma fecha, activo, precio y unidades */
+  manualMatch: boolean
 }
 
 export interface TrPreview {
@@ -199,6 +201,58 @@ function existingMarkers(s: AppState): Set<string> {
   return out
 }
 
+/**
+ * Filas del CSV que ya están apuntadas a mano (operaciones sin marca [TR:…]).
+ * Compras y ventas: se agrupan por tipo, fecha, ISIN y precio, y coinciden si las unidades
+ * suman lo mismo (Trade Republic a veces parte una compra en dos filas).
+ * Dividendos e intereses: misma fecha, tipo, activo e importe bruto, uno por uno.
+ */
+function manualMatches(s: AppState, rows: TrRow[]): Set<string> {
+  const ops = s.db.all<{ date: string; type: string; isin: string | null; quantity: string | null; price: string | null; amount_cents: number | null }>(
+    `SELECT o.date, o.type, i.isin, o.quantity, o.price, o.amount_cents
+       FROM investment_ops o LEFT JOIN instruments i ON i.id = o.instrument_id
+      WHERE o.notes IS NULL OR o.notes NOT LIKE '%[TR:%'`
+  )
+  const norm = (v: string) => new Decimal(v).toString()
+  const tradeKey = (type: string, date: string, isin: string | null, price: string) => `${type}|${date}|${isin ?? ''}|${norm(price)}`
+  const incomeKey = (type: string, date: string, isin: string | null, cents: number) => `${type}|${date}|${isin ?? ''}|${cents}`
+
+  const manualQty = new Map<string, Decimal>()
+  const manualIncome = new Map<string, number>()
+  for (const o of ops) {
+    if ((o.type === 'BUY' || o.type === 'SELL') && o.quantity && o.price) {
+      const k = tradeKey(o.type, o.date, o.isin, o.price)
+      manualQty.set(k, (manualQty.get(k) ?? new Decimal(0)).plus(o.quantity))
+    } else if ((o.type === 'DIVIDEND' || o.type === 'INTEREST') && o.amount_cents != null) {
+      const k = incomeKey(o.type, o.date, o.type === 'INTEREST' ? null : o.isin, o.amount_cents)
+      manualIncome.set(k, (manualIncome.get(k) ?? 0) + 1)
+    }
+  }
+
+  const out = new Set<string>()
+  const groups = new Map<string, TrRow[]>()
+  for (const r of rows) {
+    if ((r.kind === 'BUY' || r.kind === 'SELL') && r.quantity && r.price) {
+      const k = tradeKey(r.kind, r.date, r.isin, r.price)
+      groups.set(k, [...(groups.get(k) ?? []), r])
+    } else if (r.kind === 'DIVIDEND' || r.kind === 'INTEREST') {
+      const k = incomeKey(r.kind, r.date, r.kind === 'INTEREST' ? null : r.isin, r.amountCents)
+      const left = manualIncome.get(k) ?? 0
+      if (left > 0) {
+        out.add(r.id)
+        manualIncome.set(k, left - 1)
+      }
+    }
+  }
+  for (const [k, g] of groups) {
+    const manual = manualQty.get(k)
+    if (!manual) continue
+    const csv = g.reduce((t, r) => t.plus(r.quantity!), new Decimal(0))
+    if (csv.eq(manual)) for (const r of g) out.add(r.id)
+  }
+  return out
+}
+
 /** Efectivo que mueve cada fila dentro del bróker (en céntimos, con signo). */
 function cashDelta(r: TrRow): number {
   switch (r.kind) {
@@ -223,6 +277,7 @@ const pending = new Map<string, { rows: TrRow[]; fileName: string }>()
 export function previewTradeRepublicText(s: AppState, text: string, fileName: string): TrPreview {
   const { rows, skipped } = parseTradeRepublic(text)
   const seen = existingMarkers(s)
+  const manual = manualMatches(s, rows)
   const ctx = s.ctx()
   const known = new Set(ctx.instruments.map((i) => i.isin).filter(Boolean))
   const newInstruments: TrPreview['newInstruments'] = []
@@ -254,7 +309,7 @@ export function previewTradeRepublicText(s: AppState, text: string, fileName: st
   return {
     token,
     fileName,
-    rows: rows.map((r) => ({ ...r, duplicate: seen.has(r.id) })),
+    rows: rows.map((r) => ({ ...r, duplicate: seen.has(r.id) || manual.has(r.id), manualMatch: !seen.has(r.id) && manual.has(r.id) })),
     skipped,
     newInstruments,
     totals: { depositsCents: deposits, depositFeesCents: depositFees, buysCents: buys, incomeCents: income, cashCents: cash },
@@ -276,7 +331,8 @@ export function applyTradeRepublic(s: AppState, token: string, opts: TrApplyOpti
   if (!ctx.settings.investmentFeeCategoryId || !ctx.settings.investmentIncomeCategoryId)
     throw new UserError('Configura en Ajustes las categorías para comisiones y rendimientos de inversión antes de importar.')
   const seen = existingMarkers(s)
-  const rows = p.rows.filter((r) => !seen.has(r.id))
+  const manual = manualMatches(s, p.rows)
+  const rows = p.rows.filter((r) => !seen.has(r.id) && !manual.has(r.id))
   const skippedDuplicates = p.rows.length - rows.length
 
   return s.db.tx(() => {
