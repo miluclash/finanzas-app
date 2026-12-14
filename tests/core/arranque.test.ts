@@ -80,8 +80,17 @@ const ESCRITURA = [
   // F7: atajos de movimiento
   'shortcuts.save', 'shortcuts.delete', 'shortcuts.unifyApply',
   // Núcleo: el único handler del asistente que escribe sin argumentos (los demás rechazan antes de encolar).
-  'ai.threads.deleteAll'
+  'ai.threads.deleteAll',
+  // F8: recordatorios (los demás rechazan sin argumentos antes de encolar).
+  'background.save', 'telegram.clearToken', 'telegram.unlink'
 ]
+
+/** Handlers cuya etiqueta de la cola no es la de su nombre (F8: todas las de recordatorios son `core:recordatorios.*`). */
+const ETIQUETA: Record<string, string> = {
+  'background.save': 'recordatorios.segundo-plano',
+  'telegram.clearToken': 'recordatorios.desvincular',
+  'telegram.unlink': 'recordatorios.desvincular'
+}
 
 const LECTURA = [
   'catalog.get', 'accounts.list', 'tx.list', 'dashboard.get', 'alerts.get', 'monthly.summaries', 'networth.series',
@@ -149,7 +158,7 @@ describe('todos los handlers de escritura pasan por la cola', () => {
       enqueue.mockClear()
       await llamar(fn)
       const etiquetas = enqueue.mock.calls.map((c) => c[0])
-      if (!etiquetas.some((e) => e.endsWith(`:${sufijo}`))) fallos.push(`${sufijo} (etiquetas: ${etiquetas.join(', ') || 'ninguna'})`)
+      if (!etiquetas.some((e) => e.endsWith(`:${ETIQUETA[sufijo] ?? sufijo}`))) fallos.push(`${sufijo} (etiquetas: ${etiquetas.join(', ') || 'ninguna'})`)
     }
     expect(fallos, `Estos handlers de escritura no usan la cola con su etiqueta: ${fallos.join('; ')}`).toEqual([])
   })

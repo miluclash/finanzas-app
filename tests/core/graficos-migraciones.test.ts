@@ -54,13 +54,14 @@ async function baseF4(file: string): Promise<void> {
   db.close()
 }
 
-/** Tablas del núcleo tras todas sus migraciones (1001–1004). */
-const CORE_TABLES = ['core_ai_messages', 'core_ai_threads', 'core_charts', 'core_dashboards', 'core_settings']
+/** Tablas del núcleo tras todas sus migraciones (1001–1005). */
+const CORE_TABLES = ['core_ai_messages', 'core_ai_threads', 'core_charts', 'core_dashboards', 'core_reminder_events', 'core_reminders', 'core_settings']
 
 describe('migraciones del núcleo 1001–1002', () => {
   it('son solo CREATE de tablas (e índices) core_, en el rango del núcleo', () => {
-    expect(CORE_MIGRATIONS.map((m) => m.version)).toEqual([1001, 1002, 1003, 1004])
-    for (const m of CORE_MIGRATIONS) {
+    expect(CORE_MIGRATIONS.map((m) => m.version)).toEqual([1001, 1002, 1003, 1004, 1005])
+    // La 1005 (F8) lleva además un paso de datos con los recordatorios iniciales (su test está en recordatorios-migracion).
+    for (const m of CORE_MIGRATIONS.filter((x) => x.version <= 1004)) {
       expect(m.up).toMatch(/^CREATE TABLE core_\w+ \(/)
       // `ON DELETE CASCADE` de las claves ajenas no es una sentencia DELETE.
       expect(m.up.replace(/\bON DELETE CASCADE\b/g, '')).not.toMatch(/\b(DROP|ALTER|INSERT|UPDATE|DELETE|PRAGMA)\b/i)

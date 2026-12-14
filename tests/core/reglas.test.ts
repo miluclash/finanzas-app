@@ -1,4 +1,5 @@
 // Reglas de arquitectura (CLAUDE.md, reglas 3, 6, 7 y 8) comprobadas leyendo el código fuente.
+// Regla 8 desde F8: la red solo en ollama.ts (este equipo) y telegram.ts (solo api.telegram.org).
 // No ejecutan nada de la app: recorren `src/` y buscan usos prohibidos. Cada fallo dice qué
 // archivo rompe qué regla.
 import fs from 'node:fs'
@@ -196,9 +197,29 @@ describe('reglas de arquitectura: IA solo local (regla 8)', () => {
     expect(malos, `Regla rota (regla 8): IA solo local, sin APIs externas.\n${malos.join('\n')}`).toEqual([])
   })
 
-  it('las peticiones de red (fetch, http, https, net de Electron) solo están en src/main/core/ai/ollama.ts', () => {
-    const malos = usosDeRed(FUENTES.filter((f) => /^src\/(main|shared|preload)\//.test(f.rel))).filter((m) => !m.startsWith(`${OLLAMA}:`))
-    expect(malos, `Regla rota (regla 8): solo OllamaProvider habla por la red, y solo con este equipo.\n${malos.join('\n')}`).toEqual([])
+  it('las peticiones de red (fetch, http, https, net de Electron) solo están en ollama.ts y telegram.ts', () => {
+    const malos = usosDeRed(FUENTES.filter((f) => /^src\/(main|shared|preload)\//.test(f.rel))).filter(
+      (m) => !m.startsWith(`${OLLAMA}:`) && !m.startsWith(`${TELEGRAM}:`)
+    )
+    expect(
+      malos,
+      `Regla rota (regla 8): solo OllamaProvider (este equipo) y el cliente de Telegram (api.telegram.org) hablan por la red.\n${malos.join('\n')}`
+    ).toEqual([])
+  })
+
+  it('el cliente de Telegram existe, hace fetch y solo a la dirección fija https://api.telegram.org (control)', () => {
+    const f = FUENTES.find((x) => x.rel === TELEGRAM)
+    expect(f, `No se encuentra ${TELEGRAM}`).toBeDefined()
+    expect(usosDeRed([f!])).toEqual([`${TELEGRAM}: fetch(`])
+    // La URL base es una constante fija y cada fetch la usa; no se siguen redirecciones.
+    expect(f!.code).toMatch(/export const TELEGRAM_API = 'https:\/\/api\.telegram\.org'\r?\n/)
+    const llamadas = [...f!.code.matchAll(/(?<![.\w$])fetch\s*\(\s*([^,]+),/g)].map((m) => m[1].trim())
+    expect(llamadas.length).toBeGreaterThan(0)
+    for (const url of llamadas) expect(url.startsWith('`${TELEGRAM_API}/')).toBe(true)
+    expect(f!.code).toMatch(/redirect:\s*'error'/)
+    // Ningún otro host en el archivo.
+    const hosts = [...f!.code.matchAll(/https?:\/\/([\w.-]+)/g)].map((m) => m[1])
+    expect([...new Set(hosts)]).toEqual(['api.telegram.org'])
   })
 
   it('el proveedor Ollama existe y es quien hace fetch (control)', () => {
@@ -225,6 +246,7 @@ describe('reglas de arquitectura: IA solo local (regla 8)', () => {
 })
 
 const OLLAMA = 'src/main/core/ai/ollama.ts'
+const TELEGRAM = 'src/main/core/reminders/telegram.ts'
 
 /**
  * Usos de red en unas fuentes: `fetch(` global (no cuenta si el archivo tiene un parámetro o una

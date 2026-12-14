@@ -1,5 +1,22 @@
 // Proceso principal de Electron: ventana, base de datos e IPC.
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, type MessageBoxSyncOptions } from 'electron'
+//
+// Segundo plano (F8): con la bandeja activada (`app.tray` en Ajustes › Recordatorios), cerrar la ventana
+// la destruye pero la app sigue en la bandeja (menú «Abrir» / «Salir») para que los recordatorios de
+// Telegram sigan saliendo. «Salir» pasa por el `before-quit` de siempre. Sin bandeja, cerrar la ventana
+// sale como siempre. Con `--oculta` (el arranque con Windows) y la bandeja activada, arranca sin ventana.
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  powerMonitor,
+  shell,
+  Tray,
+  type MessageBoxSyncOptions
+} from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AI_EVENT_CHANNEL, type AiEvent } from '@shared/core/ai-types'
@@ -10,6 +27,9 @@ import { createCoreContext, initCore, runModuleStartups, type CoreContext } from
 import { Db, SaveError } from './core/db'
 import { UserError } from './core/errors'
 import type { DialogProvider } from './core/handlers'
+import { envTokenStore } from './core/reminders/bot'
+import type { RemindersService } from './core/reminders/service'
+import type { BackgroundSettings } from '@shared/core/reminders-types'
 import { initUpdater, type UpdaterControl } from './core/updater'
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL
@@ -29,6 +49,77 @@ let core: CoreContext | null = null
 let handlers: Handlers | null = null
 let updater: UpdaterControl | null = null
 let assistant: Assistant<CoreContext> | null = null
+let reminders: RemindersService | null = null
+let tray: Tray | null = null
+
+/** Arranque con Windows: sin ventana (solo si la bandeja está activada; si no, no habría forma de abrirla). */
+const arrancarOculta = process.argv.includes('--oculta')
+/** La app ya ha abierto la base y decidido si crea la ventana. */
+let arrancada = false
+
+/** Nombre que se ve en la ventana, los diálogos y la bandeja (no se renombra en esta fase). */
+const APP_TITLE = 'Finanzas'
+
+function iconPath(): string {
+  return app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '../../resources/icon.png')
+}
+
+/** Muestra la ventana (la crea si se cerró con la bandeja activa). */
+function abrirVentana(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+/** Crea o quita el icono de la bandeja según el ajuste. */
+function aplicarBandeja(activa: boolean): void {
+  if (!activa) {
+    tray?.destroy()
+    tray = null
+    return
+  }
+  if (tray) return
+  const img = nativeImage.createFromPath(iconPath())
+  tray = new Tray(img.isEmpty() ? img : img.resize({ width: 16, height: 16 }))
+  tray.setToolTip(APP_TITLE)
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Abrir', click: () => abrirVentana() },
+      { type: 'separator' },
+      { label: 'Salir', click: () => app.quit() }
+    ])
+  )
+  tray.on('click', () => abrirVentana())
+}
+
+/** Bandeja y arranque con Windows (este último solo en la app instalada: en desarrollo apuntaría a electron.exe). */
+function aplicarSegundoPlano(s: BackgroundSettings): void {
+  aplicarBandeja(s.tray)
+  if (app.isPackaged) {
+    try {
+      app.setLoginItemSettings({ openAtLogin: s.openAtLogin, args: ['--oculta'] })
+    } catch (e) {
+      console.error('No se pudo cambiar el arranque con Windows', e)
+    }
+  }
+}
+
+/**
+ * Hora de los recordatorios. En desarrollo, `RECORDATORIOS_AHORA=2026-12-08T10:00` adelanta (o atrasa)
+ * el reloj solo para el programador, para probar sin cambiar la hora del equipo.
+ */
+function relojRecordatorios(): (() => Date) | undefined {
+  const fake = isDev ? process.env.RECORDATORIOS_AHORA : undefined
+  if (!fake) return undefined
+  const t = new Date(fake).getTime()
+  if (!Number.isFinite(t)) return undefined
+  const offset = t - Date.now()
+  return () => new Date(Date.now() + offset)
+}
 
 /** Eventos del asistente (streaming de respuestas) a la ventana, si sigue abierta. */
 function sendAiEvent(event: AiEvent): void {
@@ -44,7 +135,7 @@ function createWindow(): void {
     minWidth: 980,
     minHeight: 640,
     show: false,
-    title: 'Finanzas',
+    title: APP_TITLE,
     // Lienzo del sistema de diseño (tokens --canvas, oscuro y claro) para que no haya destello al abrir
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0c0f' : '#f3f4f6',
     autoHideMenuBar: true,
@@ -57,7 +148,12 @@ function createWindow(): void {
       spellcheck: false
     }
   })
-  mainWindow.on('ready-to-show', () => mainWindow?.show())
+  const w = mainWindow
+  w.on('ready-to-show', () => w.show())
+  // La ventana cerrada no se vuelve a usar (con la bandeja, «Abrir» crea otra).
+  w.on('closed', () => {
+    if (mainWindow === w) mainWindow = null
+  })
   // Nada de navegar fuera de la app ni abrir ventanas nuevas
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url)
@@ -105,6 +201,14 @@ async function initData(): Promise<void> {
     aiEmit: sendAiEvent,
     onAssistant: (a) => {
       assistant = a
+    },
+    reminders: {
+      tokens: envTokenStore(path.join(dir, '.env')),
+      now: relojRecordatorios(),
+      onBackgroundChange: aplicarSegundoPlano
+    },
+    onReminders: (r) => {
+      reminders = r
     }
   })
   try {
@@ -113,6 +217,24 @@ async function initData(): Promise<void> {
     console.error('No se pudo hacer la copia automática', e)
   }
   await runModuleStartups(core)
+}
+
+/** Bandeja, arranque con Windows y recordatorios (después de abrir la base y de los pasos de arranque). */
+function iniciarSegundoPlano(): void {
+  const h = handlers
+  if (h) {
+    try {
+      aplicarSegundoPlano(h['core:background.get']())
+    } catch (e) {
+      console.error('No se pudo preparar la bandeja', e)
+    }
+  }
+  try {
+    reminders?.start()
+  } catch (e) {
+    console.error('No se pudieron arrancar los recordatorios', e)
+  }
+  powerMonitor.on('resume', () => void reminders?.evaluate())
 }
 
 /**
@@ -254,11 +376,9 @@ ipcMain.handle('theme', (_e, theme: 'system' | 'light' | 'dark') => {
 const single = app.requestSingleInstanceLock()
 if (!single) app.quit()
 else {
+  // Mientras arranca no se abre nada (la ventana se crea al acabar); después, se muestra o se vuelve a crear.
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.focus()
-    }
+    if (arrancada) abrirVentana()
   })
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.miluclash.finanzas')
@@ -270,7 +390,9 @@ else {
       app.quit()
       return
     }
-    createWindow()
+    iniciarSegundoPlano()
+    if (!(arrancarOculta && tray)) createWindow()
+    arrancada = true
     updater = initUpdater({
       beforeInstall: async () => {
         const c = core
@@ -301,6 +423,8 @@ else {
     })
   })
   app.on('window-all-closed', () => {
+    // Con la bandeja activa la app sigue en segundo plano; sin ella, se sale como siempre.
+    if (tray) return
     if (process.platform !== 'darwin') app.quit()
   })
   // Al cerrar no se puede perder nada: si la cola está trabajando o hay un guardado pendiente, se
@@ -314,7 +438,24 @@ else {
   // en la cola. Solo se intenta una vez: si alguna no acaba a tiempo, se sigue cerrando igual.
   const AI_STOP_MS = 3000
   let aiStopTried = false
+  // Recordatorios: se paran (sin más envíos ni long polling) y se espera, como mucho REMINDERS_STOP_MS,
+  // a la vuelta en curso, para que su apunte entre en la cola antes de guardar y salir.
+  const REMINDERS_STOP_MS = 3000
+  let remindersStopTried = false
   app.on('before-quit', (e) => {
+    const r = reminders
+    if (r && !remindersStopTried) {
+      remindersStopTried = true
+      if (r.busy) {
+        e.preventDefault()
+        const timeout = new Promise<void>((res) => setTimeout(res, REMINDERS_STOP_MS))
+        void Promise.race([r.stop(), timeout])
+          .catch((err) => console.error('No se pudieron parar los recordatorios al cerrar', err))
+          .finally(() => app.quit())
+        return
+      }
+      void r.stop()
+    }
     const a = assistant
     if (a && a.running > 0 && !aiStopTried) {
       e.preventDefault()

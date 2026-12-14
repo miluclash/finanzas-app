@@ -1,0 +1,219 @@
+// Lógica pura de los recordatorios (F8): periodos (mes y semana ISO) y `dueReminders` (mensual desde el
+// día 8 con repetición diaria, Leído, Hecho, Recordar mañana, cubierta por regla, atrasado, cambio de
+// mes y semanal con el equipo apagado).
+import { describe, expect, it } from 'vitest'
+import {
+  LATE_GRACE_MINUTES,
+  clockOf,
+  dueReminders,
+  isoWeekKeyOf,
+  isoWeekMonday,
+  periodRange,
+  reminderText,
+  type IsCovered
+} from '../../src/shared/core/reminders/schedule'
+import type { Reminder, ReminderClock, ReminderEvent, ReminderEventState } from '../../src/shared/core/reminders-types'
+
+const TS = '2026-12-01T00:00:00.000Z'
+
+function rec(extra: Partial<Reminder> = {}): Reminder {
+  return {
+    id: 'r1',
+    title: 'Transferencia',
+    message: 'Recuerda hacer la transferencia',
+    schedule: { kind: 'MONTHLY', fromDay: 8 },
+    hour: 10,
+    minute: 0,
+    check: null,
+    active: true,
+    createdAt: TS,
+    updatedAt: TS,
+    ...extra
+  }
+}
+
+const semanal = (extra: Partial<Reminder> = {}) =>
+  rec({ id: 'w1', title: 'Verificación', schedule: { kind: 'WEEKLY', weekday: 7 }, hour: 18, ...extra })
+
+function ev(state: ReminderEventState, extra: Partial<ReminderEvent> = {}): ReminderEvent {
+  return {
+    id: 'e1',
+    reminderId: 'r1',
+    periodKey: '2026-12',
+    state,
+    sendCount: 1,
+    lastSentDate: '2026-12-08',
+    snoozeUntil: null,
+    telegramMessageId: 10,
+    updatedAt: TS,
+    ...extra
+  }
+}
+
+const at = (date: string, hhmm = '10:00'): ReminderClock => {
+  const [h, m] = hhmm.split(':').map(Number)
+  return { date, minutes: h * 60 + m }
+}
+const nunca: IsCovered = () => false
+
+describe('periodos', () => {
+  it('semana ISO, también en el cambio de año', () => {
+    expect(isoWeekKeyOf('2026-12-14')).toBe('2026-W51')
+    expect(isoWeekKeyOf('2026-12-20')).toBe('2026-W51')
+    expect(isoWeekKeyOf('2026-12-21')).toBe('2026-W52')
+    expect(isoWeekKeyOf('2026-12-31')).toBe('2026-W53')
+    expect(isoWeekKeyOf('2027-01-03')).toBe('2026-W53')
+    expect(isoWeekKeyOf('2027-01-04')).toBe('2027-W01')
+    expect(isoWeekKeyOf('2029-12-31')).toBe('2030-W01')
+    expect(isoWeekKeyOf('2021-01-03')).toBe('2020-W53')
+    expect(isoWeekMonday('2026-W53')).toBe('2026-12-28')
+    expect(isoWeekMonday('2030-W01')).toBe('2029-12-31')
+  })
+
+  it('rango de un mes y de una semana', () => {
+    expect(periodRange('2027-02')).toEqual({ key: '2027-02', from: '2027-02-01', to: '2027-02-28' })
+    expect(periodRange('2026-W53')).toEqual({ key: '2026-W53', from: '2026-12-28', to: '2027-01-03' })
+  })
+
+  it('reloj local y texto con «(atrasado)»', () => {
+    expect(clockOf(new Date(2026, 11, 8, 10, 5))).toEqual({ date: '2026-12-08', minutes: 605 })
+    expect(reminderText({ message: 'Hola' }, false)).toBe('Hola')
+    expect(reminderText({ message: 'Hola' }, true)).toBe('Hola (atrasado)')
+  })
+})
+
+describe('mensual desde el día 8', () => {
+  it('día 7: nada; día 8 antes de la hora: nada; día 8 a su hora: envía a tiempo', () => {
+    expect(dueReminders([rec()], [], at('2026-12-07', '23:59'), nunca)).toEqual([])
+    expect(dueReminders([rec()], [], at('2026-12-08', '09:59'), nunca)).toEqual([])
+    expect(dueReminders([rec()], [], at('2026-12-08', '10:00'), nunca)).toEqual([
+      { reminderId: 'r1', periodKey: '2026-12', action: 'SEND', late: false }
+    ])
+    expect(dueReminders([rec()], [], at('2026-12-08', `10:${LATE_GRACE_MINUTES}`), nunca)[0].late).toBe(false)
+  })
+
+  it('como mucho uno al día: enviado el 8, nada más ese día', () => {
+    expect(dueReminders([rec()], [ev('SENT')], at('2026-12-08', '22:00'), nunca)).toEqual([])
+  })
+
+  it('días 9, 10 y 11: repite a su hora mientras no esté hecho (sin «atrasado»)', () => {
+    for (const d of ['2026-12-09', '2026-12-10', '2026-12-11']) {
+      const prev = ev('SENT', { lastSentDate: '2026-12-08' })
+      expect(dueReminders([rec()], [prev], at(d, '09:00'), nunca)).toEqual([])
+      expect(dueReminders([rec()], [prev], at(d, '10:00'), nunca)).toEqual([{ reminderId: 'r1', periodKey: '2026-12', action: 'SEND', late: false }])
+    }
+  })
+
+  it('Hecho: no avisa más en el mes', () => {
+    expect(dueReminders([rec()], [ev('DONE')], at('2026-12-09', '12:00'), nunca)).toEqual([])
+    expect(dueReminders([rec()], [ev('DONE')], at('2026-12-31', '23:00'), nunca)).toEqual([])
+  })
+
+  it('Leído: silencia ese día; al día siguiente vuelve a su hora', () => {
+    const leido = ev('READ', { lastSentDate: '2026-12-08', snoozeUntil: '2026-12-09' })
+    expect(dueReminders([rec()], [leido], at('2026-12-08', '23:00'), nunca)).toEqual([])
+    expect(dueReminders([rec()], [leido], at('2026-12-09', '09:00'), nunca)).toEqual([])
+    expect(dueReminders([rec()], [leido], at('2026-12-09', '10:00'), nunca)).toHaveLength(1)
+    // Leído pulsado al día siguiente por la mañana (mensaje del 8): ese día ya no avisa.
+    const leidoTarde = ev('READ', { lastSentDate: '2026-12-08', snoozeUntil: '2026-12-10' })
+    expect(dueReminders([rec()], [leidoTarde], at('2026-12-09', '11:00'), nunca)).toEqual([])
+    expect(dueReminders([rec()], [leidoTarde], at('2026-12-10', '10:00'), nunca)).toHaveLength(1)
+  })
+
+  it('Recordar mañana: nada hasta `snoozeUntil` a su hora', () => {
+    const aplazado = ev('SNOOZED', { lastSentDate: '2026-12-08', snoozeUntil: '2026-12-09' })
+    expect(dueReminders([rec()], [aplazado], at('2026-12-08', '23:00'), nunca)).toEqual([])
+    expect(dueReminders([rec()], [aplazado], at('2026-12-09', '09:59'), nunca)).toEqual([])
+    expect(dueReminders([rec()], [aplazado], at('2026-12-09', '10:00'), nunca)).toEqual([
+      { reminderId: 'r1', periodKey: '2026-12', action: 'SEND', late: false }
+    ])
+  })
+
+  it('equipo apagado el 8: el primer envío sale al encender, marcado atrasado', () => {
+    expect(dueReminders([rec()], [], at('2026-12-09', '08:00'), nunca)).toEqual([{ reminderId: 'r1', periodKey: '2026-12', action: 'SEND', late: true }])
+    // El mismo día, pasado el margen tras la hora, también va atrasado.
+    expect(dueReminders([rec()], [], at('2026-12-08', '10:31'), nunca)[0].late).toBe(true)
+  })
+
+  it('cubierta por la comprobación: SKIP (solo se pregunta si algo iba a salir) y luego nada', () => {
+    const conCheck = rec({ check: { provider: 'finanzas.recurrenteCubierta', params: { ruleId: 'x' } } })
+    const llamadas: string[] = []
+    const cubierta: IsCovered = (_r, p) => {
+      llamadas.push(`${p.key} ${p.from} ${p.to}`)
+      return true
+    }
+    expect(dueReminders([conCheck], [], at('2026-12-07', '12:00'), cubierta)).toEqual([])
+    expect(llamadas).toEqual([])
+    expect(dueReminders([conCheck], [], at('2026-12-08', '10:00'), cubierta)).toEqual([{ reminderId: 'r1', periodKey: '2026-12', action: 'SKIP', late: false }])
+    expect(llamadas).toEqual(['2026-12 2026-12-01 2026-12-31'])
+    const saltado = ev('SKIPPED', { sendCount: 0, lastSentDate: null })
+    expect(dueReminders([conCheck], [saltado], at('2026-12-09', '10:00'), cubierta)).toEqual([])
+    // Ya avisado y luego apuntada la transferencia: el siguiente aviso se salta.
+    expect(dueReminders([conCheck], [ev('SENT')], at('2026-12-09', '10:00'), cubierta)[0].action).toBe('SKIP')
+    // Sin cubrir: avisa.
+    expect(dueReminders([conCheck], [], at('2026-12-08', '10:00'), nunca)[0].action).toBe('SEND')
+  })
+
+  it('cambio de mes: el periodo nuevo empieza de cero (el día 1 no avisa hasta el 8)', () => {
+    const diciembre = ev('SENT', { lastSentDate: '2026-12-31' })
+    expect(dueReminders([rec()], [diciembre], at('2027-01-01', '10:00'), nunca)).toEqual([])
+    expect(dueReminders([rec()], [diciembre], at('2027-01-08', '10:00'), nunca)).toEqual([
+      { reminderId: 'r1', periodKey: '2027-01', action: 'SEND', late: false }
+    ])
+  })
+
+  it('inactivo: nada; varios recordatorios: en su orden', () => {
+    expect(dueReminders([rec({ active: false })], [], at('2026-12-08', '10:00'), nunca)).toEqual([])
+    const plan = rec({ id: 'r2', schedule: { kind: 'MONTHLY', fromDay: 15 } })
+    expect(dueReminders([rec(), plan], [], at('2026-12-15', '10:00'), nunca).map((d) => [d.reminderId, d.late])).toEqual([
+      ['r1', true],
+      ['r2', false]
+    ])
+  })
+
+  it('hora con minutos: 07:45', () => {
+    const r = rec({ hour: 7, minute: 45 })
+    expect(dueReminders([r], [], at('2026-12-08', '07:44'), nunca)).toEqual([])
+    expect(dueReminders([r], [], at('2026-12-08', '07:45'), nunca)).toHaveLength(1)
+  })
+})
+
+describe('semanal el domingo a las 18:00', () => {
+  const evW = (state: ReminderEventState, extra: Partial<ReminderEvent> = {}) =>
+    ev(state, { reminderId: 'w1', periodKey: '2026-W51', lastSentDate: '2026-12-20', ...extra })
+
+  it('el domingo a su hora, una vez por semana', () => {
+    expect(dueReminders([semanal()], [], at('2026-12-19', '20:00'), nunca)).toEqual([])
+    expect(dueReminders([semanal()], [], at('2026-12-20', '17:59'), nunca)).toEqual([])
+    expect(dueReminders([semanal()], [], at('2026-12-20', '18:00'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W51', action: 'SEND', late: false }])
+    expect(dueReminders([semanal()], [evW('SENT')], at('2026-12-20', '23:00'), nunca)).toEqual([])
+    expect(dueReminders([semanal()], [evW('READ', { snoozeUntil: '2026-12-21' })], at('2026-12-20', '23:00'), nunca)).toEqual([])
+  })
+
+  it('equipo apagado a la hora: al encender, atrasado, si la semana no ha acabado', () => {
+    expect(dueReminders([semanal()], [], at('2026-12-20', '21:00'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W51', action: 'SEND', late: true }])
+    // El lunes ya es otra semana: la anterior no se avisa.
+    expect(dueReminders([semanal()], [], at('2026-12-21', '09:00'), nunca)).toEqual([])
+  })
+
+  it('el miércoles: se perdió el aviso del miércoles a las 18:00 y sale al encender, atrasado', () => {
+    const mie = semanal({ schedule: { kind: 'WEEKLY', weekday: 3 } })
+    expect(dueReminders([mie], [], at('2026-12-18', '08:00'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W51', action: 'SEND', late: true }])
+  })
+
+  it('Recordar mañana dentro de la semana: reenvía al día siguiente a su hora', () => {
+    const mie = semanal({ schedule: { kind: 'WEEKLY', weekday: 3 } })
+    const aplazado = evW('SNOOZED', { lastSentDate: '2026-12-16', snoozeUntil: '2026-12-17' })
+    expect(dueReminders([mie], [aplazado], at('2026-12-17', '17:00'), nunca)).toEqual([])
+    expect(dueReminders([mie], [aplazado], at('2026-12-17', '18:00'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W51', action: 'SEND', late: false }])
+  })
+
+  it('Recordar mañana el domingo: mañana ya es otra semana, así que no reenvía', () => {
+    const aplazado = evW('SNOOZED', { snoozeUntil: '2026-12-21' })
+    expect(dueReminders([semanal()], [aplazado], at('2026-12-21', '18:00'), nunca)).toEqual([])
+  })
+
+  it('fin de año: la semana del 28/12/2026 al 03/01/2027 es 2026-W53', () => {
+    expect(dueReminders([semanal()], [], at('2027-01-03', '18:00'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W53', action: 'SEND', late: false }])
+  })
+})

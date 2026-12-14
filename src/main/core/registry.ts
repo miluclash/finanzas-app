@@ -15,6 +15,7 @@ import {
   type MetricOption,
   type MetricOptionKind
 } from '@shared/core/metrics-types'
+import type { ISODate } from '@shared/types'
 import { AI_TOOL_NAME_RE, type AiSuggestion, type AiToolDef as AiToolContract, type AiToolOwner } from '@shared/core/ai-types'
 import { MIGRATION_RANGES, type Migration, type MigrationOwner, type VersionRange } from './migrations'
 
@@ -48,6 +49,25 @@ export type MetricDef = MetricContract<CoreContext>
  * cambios, que se escriben cuando Michael confirma.
  */
 export type AiToolDef = AiToolContract<CoreContext>
+
+/**
+ * Comprobación «ya está hecho» de un recordatorio (F8). La registra un módulo y el núcleo la usa sin
+ * conocer sus detalles: si dice que el periodo está cubierto, ese periodo no se avisa.
+ * - `id`: `<módulo>.<nombre>` (p. ej. `finanzas.recurrenteCubierta`), único en toda la app.
+ * - `param`: nombre del único parámetro que se elige en Ajustes (p. ej. `ruleId`).
+ * - `choices`: opciones de ese parámetro (solo lee).
+ * - `isCovered`: solo lee; `period` son el primer y el último día (incluidos) del mes o la semana.
+ */
+export interface ReminderCheckDef {
+  id: string
+  label: string
+  param: string
+  choices(ctx: CoreContext): Array<{ value: string; label: string }>
+  isCovered(ctx: CoreContext, params: Record<string, string>, period: { from: ISODate; to: ISODate }): boolean
+}
+
+/** Forma del id de una comprobación (la misma que acepta `ReminderCheck.provider` del contrato). */
+export const REMINDER_CHECK_ID_RE = /^[a-z]+\.[A-Za-z][A-Za-z0-9]*$/
 
 /** Importador declarado por un módulo. Marcador de posición (los importadores actuales van por `ipc`). */
 export interface ImporterDef {
@@ -85,6 +105,8 @@ export interface AppModule<H extends HandlerMap = HandlerMap, I extends ModuleId
   suggestions?(ctx: CoreContext): AiSuggestion[]
   importers?: readonly ImporterDef[]
   exporters?: readonly ExporterDef[]
+  /** Comprobaciones «ya está hecho» para los recordatorios (ids `<id del módulo>.<nombre>`). */
+  reminderChecks?: readonly ReminderCheckDef[]
   /**
    * Datos iniciales. Se llama al arrancar, después de migrar, dentro de su propia operación de la
    * cola (`<modulo>:semilla`); tiene que ser idempotente y no escribir nada si no hace falta.
@@ -122,9 +144,31 @@ export interface Registry {
   readonly metrics: readonly MetricDef[]
   /** Herramientas de la IA de todos los módulos, en el orden del registro (sin las `core_*`). */
   readonly aiTools: readonly AiToolDef[]
+  /** Comprobaciones de recordatorios de todos los módulos, en el orden del registro. */
+  readonly reminderChecks: readonly ReminderCheckDef[]
   get(id: ModuleId): AppModule | undefined
   metric(id: string): MetricDef | undefined
   aiTool(name: string): AiToolDef | undefined
+  reminderCheck(id: string): ReminderCheckDef | undefined
+}
+
+/** Comprueba las comprobaciones de recordatorios de un módulo: forma del id, prefijo, únicas y completas. */
+function checkReminderChecks(m: AppModule, seen: Map<string, string>): void {
+  const list = m.reminderChecks ?? []
+  if (!Array.isArray(list)) throw new Error(`El módulo ${m.id}: reminderChecks tiene que ser una lista.`)
+  for (const c of list) {
+    const id: unknown = c?.id
+    if (typeof id !== 'string' || !REMINDER_CHECK_ID_RE.test(id))
+      throw new Error(`Comprobación de recordatorio «${String(id)}» de ${m.id}: el id tiene que ser <módulo>.<nombre>.`)
+    if (!id.startsWith(`${m.id}.`)) throw new Error(`Comprobación de recordatorio «${id}» de ${m.id}: tiene que empezar por «${m.id}.».`)
+    const prev = seen.get(id)
+    if (prev) throw new Error(`Comprobación de recordatorio repetida: «${id}» (${prev} y ${m.id}).`)
+    seen.set(id, m.id)
+    if (typeof c.label !== 'string' || !c.label.trim()) throw new Error(`Comprobación de recordatorio «${id}»: le falta la etiqueta.`)
+    if (typeof c.param !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(c.param)) throw new Error(`Comprobación de recordatorio «${id}»: parámetro no válido.`)
+    if (typeof c.choices !== 'function' || typeof c.isCovered !== 'function')
+      throw new Error(`Comprobación de recordatorio «${id}»: le faltan las funciones choices e isCovered.`)
+  }
 }
 
 function checkRange(owner: string, range: VersionRange, migrations: readonly Migration[], seen: Map<number, string>): void {
@@ -208,7 +252,8 @@ export function checkAiTools<C>(tools: readonly AiToolContract<C>[], owner?: AiT
 /**
  * Crea el registro y lo valida: ids únicos, migraciones dentro del rango de su dueño, versiones
  * no repetidas, métricas conformes al contrato (ids únicos en toda la app) y herramientas de la IA
- * conformes al contrato (prefijo del módulo, nombres únicos en toda la app; ver `checkAiTools`).
+ * conformes al contrato (prefijo del módulo, nombres únicos en toda la app; ver `checkAiTools`) y
+ * comprobaciones de recordatorios `<módulo>.<nombre>` únicas.
  * Los nombres de handler se validan al construirlos (`mergeHandlers`), porque solo existen cuando
  * hay un contexto.
  */
@@ -233,15 +278,21 @@ export function createRegistry(modules: readonly AppModule[], coreMigrations: re
   for (const m of list) checkAiTools(m.aiTools, m.id, toolNames)
   const aiTools = list.flatMap((m) => m.aiTools)
   const toolByName = new Map(aiTools.map((t) => [t.name, t]))
+  const checkIds = new Map<string, string>()
+  for (const m of list) checkReminderChecks(m, checkIds)
+  const reminderChecks = list.flatMap((m) => m.reminderChecks ?? [])
+  const checkById = new Map(reminderChecks.map((c) => [c.id, c]))
   return {
     modules: list,
     migrations,
     requiredTables,
     metrics,
     aiTools,
+    reminderChecks,
     get: (id) => list.find((m) => m.id === id),
     metric: (id) => byId.get(id),
-    aiTool: (name) => toolByName.get(name)
+    aiTool: (name) => toolByName.get(name),
+    reminderCheck: (id) => checkById.get(id)
   }
 }
 
