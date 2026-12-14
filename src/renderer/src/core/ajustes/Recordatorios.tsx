@@ -27,6 +27,7 @@ import {
   useHistorial,
   useOpcionesComprobacion,
   useRecordatorios,
+  useRefrescarTrasVincular,
   useSegundoPlano
 } from './recordatoriosApi'
 
@@ -100,7 +101,7 @@ export function AjustesRecordatorios() {
       <Subseccion id="rec-telegram" titulo="Telegram" texto="Un bot tuyo te manda los avisos al móvil. Tú creas el bot y la app solo guarda su token en tu equipo.">
         <TelegramBloque />
       </Subseccion>
-      <Subseccion id="rec-lista" titulo="Tus recordatorios" texto="Cada uno manda un texto fijo, el que escribas. Desde el móvil solo puedes marcarlo como leído, hecho o recordármelo mañana.">
+      <Subseccion id="rec-lista" titulo="Tus recordatorios" texto="Cada uno manda un texto fijo, el que escribas. Desde el móvil solo puedes marcarlo como leído, hecho o pedir que te lo recuerde mañana.">
         <ListaRecordatorios />
       </Subseccion>
       <Subseccion id="rec-historial" titulo="Últimos envíos" texto="Qué se ha enviado y cómo has respondido.">
@@ -144,12 +145,31 @@ function TelegramBloque() {
   const [confirmar, setConfirmar] = useState<'token' | 'vinculo' | null>(null)
   // Si la vinculación acaba (código usado o caducado), se avisa una vez
   const habiaCodigo = useRef(false)
+  const estabaVinculado = useRef<boolean | null>(null)
+  const refrescarTrasVincular = useRefrescarTrasVincular()
+  const [, setTic] = useState(0)
   const s = estado.data
   useEffect(() => {
     if (!s) return
     if (habiaCodigo.current && !s.linking && s.linked) setNota('Telegram vinculado. Ya puedes enviar un mensaje de prueba.')
     habiaCodigo.current = !!s.linking
+    // Al pasar a vinculado cambia el segundo plano (bandeja) y puede cambiar el historial
+    if (estabaVinculado.current === false && s.linked) void refrescarTrasVincular()
+    estabaVinculado.current = s.linked
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s])
+  // Al caducar el código (hora real) se vuelve a pintar y se pide el estado una última vez
+  const caducaEn = s?.linking?.expiresAt
+  useEffect(() => {
+    if (!caducaEn) return
+    const ms = new Date(caducaEn).getTime() - Date.now()
+    const t = window.setTimeout(() => {
+      setTic((n) => n + 1)
+      void estado.refetch()
+    }, Math.max(0, ms) + 300)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caducaEn])
 
   if (estado.isLoading) return <LoadingState filas={2} etiqueta="Cargando el estado de Telegram" />
   if (estado.error || !s)
@@ -319,7 +339,7 @@ function TelegramBloque() {
         <ol className="t-label mt-3 flex list-decimal flex-col gap-1 pl-5">
           <li>En Telegram, busca @BotFather y pulsa «Iniciar».</li>
           <li>Envía /newbot, escribe un nombre para el bot y después un usuario que acabe en «bot».</li>
-          <li>BotFather te responde con un token (algo como 123456789:AAH…). Cópialo y pégalo arriba.</li>
+          <li>BotFather te responde con un token (algo como 123456:ABC…). Cópialo y pégalo arriba.</li>
           <li>Pulsa «Vincular» y envía a tu bot el comando que te salga. Solo ese chat recibirá los avisos.</li>
         </ol>
       </details>
@@ -724,7 +744,7 @@ function SegundoPlano() {
         <Switch checked={b.tray} label="Al cerrar la ventana, seguir en la bandeja" disabled={guardar.isPending} onChange={(v) => cambiar({ tray: v })} />
         <span className="t-meta w-20">{b.tray ? 'Activado' : 'Apagado'}</span>
       </Fila>
-      <Fila titulo="Abrir al iniciar Windows" texto="Se abre oculta, en la bandeja, cuando enciendes el equipo.">
+      <Fila titulo="Abrir al iniciar Windows" texto="Se abre sola al iniciar sesión en Windows; si la bandeja está activada, arranca oculta en ella.">
         <Switch checked={b.openAtLogin} label="Abrir al iniciar Windows" disabled={guardar.isPending} onChange={(v) => cambiar({ openAtLogin: v })} />
         <span className="t-meta w-20">{b.openAtLogin ? 'Activado' : 'Apagado'}</span>
       </Fila>

@@ -28,7 +28,7 @@ const CLAVE = {
 
 /* ======================= Lecturas ======================= */
 export const useRecordatorios = () => useQuery<Resultado<'recordatorios.list'>, ApiError>({ queryKey: CLAVE.lista, queryFn: () => llamar('recordatorios.list') })
-export const useHistorial = () => useQuery<Resultado<'recordatorios.history'>, ApiError>({ queryKey: CLAVE.historial, queryFn: () => llamar('recordatorios.history', 20) })
+export const useHistorial = () => useQuery<Resultado<'recordatorios.history'>, ApiError>({ queryKey: CLAVE.historial, queryFn: () => llamar('recordatorios.history', 20), refetchInterval: 30_000, refetchOnWindowFocus: true })
 export const useOpcionesComprobacion = () => useQuery<Resultado<'recordatorios.checks'>, ApiError>({ queryKey: CLAVE.checks, queryFn: () => llamar('recordatorios.checks') })
 export const useSegundoPlano = () => useQuery<Resultado<'background.get'>, ApiError>({ queryKey: CLAVE.segundoPlano, queryFn: () => llamar('background.get') })
 
@@ -37,7 +37,11 @@ export const useEstadoTelegram = () =>
   useQuery<Resultado<'telegram.status'>, ApiError>({
     queryKey: CLAVE.telegram,
     queryFn: () => llamar('telegram.status'),
-    refetchInterval: (q) => (q.state.data?.linking ? 2000 : false)
+    // Solo mientras el código siga vigente (hora real); al caducar se deja de consultar
+    refetchInterval: (q) => {
+      const l = q.state.data?.linking
+      return l && new Date(l.expiresAt).getTime() > Date.now() ? 2000 : false
+    }
   })
 
 /* ======================= Mutaciones (errores en línea: el componente lee `error`) ======================= */
@@ -73,4 +77,10 @@ export function useGuardarSegundoPlano() {
     mutationFn: (patch) => llamar('background.save', patch),
     onSuccess: (nuevo) => qc.setQueryData(CLAVE.segundoPlano, nuevo)
   })
+}
+
+/** Al vincular, el proceso principal activa la bandeja: se vuelve a leer el segundo plano y el historial. */
+export function useRefrescarTrasVincular() {
+  const qc = useQueryClient()
+  return () => Promise.all([qc.invalidateQueries({ queryKey: CLAVE.segundoPlano }), qc.invalidateQueries({ queryKey: CLAVE.historial })])
 }
