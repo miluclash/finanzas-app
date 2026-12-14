@@ -3,7 +3,8 @@
 //
 // - Token: en `<carpeta de datos>/.env` como `TELEGRAM_BOT_TOKEN` (ver `envTokenStore`). A la interfaz
 //   solo llegan sus 4 últimos caracteres (`tokenHint`).
-// - Vincular: `linkStart` genera un código de un solo uso que vale 10 minutos (solo en memoria). Un
+// - Vincular: `linkStart` genera un código de un solo uso que vale 10 minutos en hora real (solo en
+//   memoria; caducado, se borra del estado). Un
 //   `/start <código>` correcto desde un chat privado guarda ese chat (por la cola).
 // - Todo lo que llega de otro chat se ignora. Una pulsación de un evento que no existe se responde sin
 //   hacer nada. Nada de lo que llega por Telegram toca datos financieros: solo el estado del evento.
@@ -88,8 +89,13 @@ export interface TelegramBotOptions {
   tokens: TokenStore
   /** Cliente para un token (en tests, uno que use un `fetch` falso). */
   client?: (token: string) => TelegramClient
-  /** Hora actual (para «mañana» y la caducidad del código). */
+  /**
+   * Hora de los recordatorios: el día de una pulsación («mañana», el día silenciado por «Leído»). En
+   * desarrollo puede ir desplazada (`RECORDATORIOS_AHORA`), igual que la del programador.
+   */
   now?: () => Date
+  /** Hora real: caducidad del código de vinculación (la pantalla la compara con su reloj). */
+  realNow?: () => Date
   /** Se llama al vincular un chat; `trayChanged` si se ha activado la bandeja por defecto. */
   onLinked?: (trayChanged: boolean) => void
   /** Espera entre reintentos del long polling (en tests, 0). */
@@ -101,6 +107,7 @@ export class TelegramBot {
   private readonly tokens: TokenStore
   private readonly makeClient: (token: string) => TelegramClient
   private readonly now: () => Date
+  private readonly realNow: () => Date
   private botUsername: string | null = null
   private usernameFor: string | null = null
   private lastError: { code: TelegramErrorCode; message: string } | null = null
@@ -119,6 +126,13 @@ export class TelegramBot {
     this.tokens = opts.tokens
     this.makeClient = opts.client ?? ((t) => new TelegramClient(t))
     this.now = opts.now ?? (() => new Date())
+    this.realNow = opts.realNow ?? (() => new Date())
+  }
+
+  /** Código de vinculación en curso; uno caducado se borra. */
+  private activeLinking(): { code: string; expiresAt: string } | null {
+    if (this.linking && Date.parse(this.linking.expiresAt) <= this.realNow().getTime()) this.linking = null
+    return this.linking
   }
 
   private token(): string | null {
@@ -163,7 +177,7 @@ export class TelegramBot {
       botUsername: token && this.usernameFor === token.slice(-4) ? this.botUsername : null,
       linked: s.chatId !== null,
       enabled: s.enabled,
-      linking: token ? this.linking : null,
+      linking: token ? this.activeLinking() : null,
       lastError: this.lastError
     }
   }
@@ -224,7 +238,7 @@ export class TelegramBot {
     if (!this.token()) throw new UserError(TELEGRAM_MESSAGES.no_token)
     let code = ''
     for (let i = 0; i < LINK_CODE_LENGTH; i++) code += LINK_CODE_ALPHABET[randomInt(LINK_CODE_ALPHABET.length)]
-    this.linking = { code, expiresAt: new Date(this.now().getTime() + LINK_CODE_TTL_MS).toISOString() }
+    this.linking = { code, expiresAt: new Date(this.realNow().getTime() + LINK_CODE_TTL_MS).toISOString() }
     if (this.lastError?.code === 'not_linked') this.lastError = null
     this.ensurePolling()
     return this.status()
@@ -263,13 +277,13 @@ export class TelegramBot {
    * Envía un recordatorio con sus botones al chat vinculado y devuelve el id del mensaje. Si falla,
    * deja el error en `lastError` y lanza `TelegramError`.
    */
-  async sendReminder(text: string, eventId: string): Promise<number> {
+  async sendReminder(text: string, eventId: string, signal?: AbortSignal): Promise<number> {
     const chatId = this.chatId()
     if (chatId === null) throw new TelegramError('not_linked', TELEGRAM_MESSAGES.not_linked)
     const token = this.token()
     if (!token) throw new TelegramError('no_token', TELEGRAM_MESSAGES.no_token)
     try {
-      const id = await this.makeClient(token).sendMessage(chatId, text, reminderKeyboard(eventId))
+      const id = await this.makeClient(token).sendMessage(chatId, text, reminderKeyboard(eventId), signal)
       if (this.lastError && this.lastError.code !== 'bad_token') this.lastError = null
       return id
     } catch (e) {
@@ -294,10 +308,9 @@ export class TelegramBot {
 
   private async handleMessage(m: TgMessage): Promise<void> {
     const text = typeof m.text === 'string' ? m.text.trim() : ''
-    const link = this.linking
+    const link = this.activeLinking()
     const start = /^\/start(?:@\w+)?\s+([A-Za-z0-9]{4,12})$/.exec(text)
     if (!link || !start || m.chat?.type !== 'private' || typeof m.chat.id !== 'number') return
-    if (Date.parse(link.expiresAt) <= this.now().getTime()) return
     if (start[1].toUpperCase() !== link.code) return
     this.linking = null
     const { trayChanged } = await linkChat(this.ctx, m.chat.id)
@@ -324,6 +337,11 @@ export class TelegramBot {
       }
     }
     if (!parsed || parsed.action === 'NOOP') return answer()
+    // Día de la pulsación, en hora local. La API de bots no da la hora de una pulsación (un
+    // `callback_query` no tiene `date`) y `message.date` es la hora a la que el bot envió el mensaje, no
+    // la de la pulsación: con ella, «Recordar mañana» pulsado el día 9 en el mensaje del 8 volvería a
+    // avisar ese mismo día 9. Por eso se usa la hora a la que se atiende (como mucho un día de más si se
+    // pulsó con el equipo apagado y se atiende al día siguiente).
     const today = clockOf(this.now()).date
     const r = await applyAction(this.ctx, parsed.eventId, parsed.action, today)
     if (r.kind === 'missing') return answer('Este recordatorio ya no existe.')

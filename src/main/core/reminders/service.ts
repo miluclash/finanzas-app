@@ -25,8 +25,10 @@ export interface RemindersOptions {
   tokens?: TokenStore
   /** Cliente de Telegram (tests). */
   client?: TelegramBotOptions['client']
-  /** Hora actual (tests; en desarrollo se puede adelantar). */
+  /** Hora de los recordatorios (tests; en desarrollo se puede desplazar con `RECORDATORIOS_AHORA`). */
   now?: () => Date
+  /** Hora real (caducidad del código de vinculación y esperas tras un fallo). Por defecto, la del equipo. */
+  realNow?: () => Date
   /** Cambiaron la bandeja o el arranque con Windows (la app los aplica). */
   onBackgroundChange?: (settings: BackgroundSettings) => void
   /** Espera entre reintentos del long polling. */
@@ -58,13 +60,18 @@ export class RemindersService {
       tokens: opts.tokens ?? memoryTokenStore(),
       client: opts.client,
       now: opts.now,
+      realNow: opts.realNow,
       backoff: opts.backoff,
       onLinked: (trayChanged) => {
         if (trayChanged) opts.onBackgroundChange?.(readBackgroundSettings(this.ctx.db))
         void this.scheduler.evaluate()
       }
     })
-    this.scheduler = new ReminderScheduler(this.ctx, this.bot, { isCovered: registryIsCovered(this.ctx), now: opts.now })
+    this.scheduler = new ReminderScheduler(this.ctx, this.bot, {
+      isCovered: registryIsCovered(this.ctx),
+      now: opts.now,
+      realNow: opts.realNow ? () => opts.realNow!().getTime() : undefined
+    })
   }
 
   /** Arranca el long polling (si hay token) y el programador. */

@@ -254,8 +254,16 @@ describe('finanzas.recurrenteCubierta', () => {
     expect(def.isCovered(ctx, { ruleId: 'no-existe' }, dic)).toBe(false)
     escribir(ctx, () => saveTransfer(s, { date: '2026-12-09', fromAccountId: cuenta.id, toAccountId: inv.id, amountCents: 30000, description: 'Traspaso' }))
     expect(def.isCovered(ctx, { ruleId: regla.id }, dic)).toBe(true)
-    // Una semana sin fecha prevista de la regla no está cubierta.
+    // Una semana sin fecha prevista de la regla ni movimiento emparejado no está cubierta.
     expect(def.isCovered(ctx, { ruleId: regla.id }, { from: '2026-12-14', to: '2026-12-20' })).toBe(false)
+    // Regla anclada el día 28 y transferencia hecha el 9: el movimiento (emparejado con la fecha prevista
+    // del 28 de noviembre, dentro del margen) cae en diciembre, así que diciembre cuenta como cubierto.
+    const tarde = escribir(ctx, () =>
+      saveRecurring(s, { concept: 'Anclada el 28', kind: 'TRANSFER', amountCents: 50000, frequency: 'MONTHLY', startDate: '2026-10-28', accountId: cuenta.id, toAccountId: inv.id })
+    )
+    expect(def.isCovered(ctx, { ruleId: tarde.id }, dic)).toBe(false)
+    escribir(ctx, () => saveTransfer(s, { date: '2026-12-08', fromAccountId: cuenta.id, toAccountId: inv.id, amountCents: 50000, description: 'Traspaso' }))
+    expect(def.isCovered(ctx, { ruleId: tarde.id }, dic)).toBe(true)
     // Y se puede elegir en un recordatorio.
     const t = listReminders(ctx.db)[0]
     const guardado = await h['core:recordatorios.save']({ ...t, check: { provider: 'finanzas.recurrenteCubierta', params: { ruleId: regla.id } } })

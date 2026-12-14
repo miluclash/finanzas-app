@@ -2,25 +2,33 @@
 // (`evaluate`, que llama la app con `powerMonitor`). Nunca solapa dos vueltas.
 //
 // Cada vuelta, solo si hay token, chat vinculado y envíos activados:
-// 1. `dueReminders` con los recordatorios, los eventos del mes y la semana en curso y el reloj local.
+// 1. `dueReminders` con los recordatorios, los eventos de sus periodos en curso y el reloj local.
 // 2. `SKIP` → el evento pasa a `SKIPPED` (por la cola).
-// 3. `SEND` → envía el texto de Michael (+ « (atrasado)») con sus botones y, SOLO si sale bien, apunta
-//    el envío por la cola. Si Telegram falla, se para la vuelta y se reintenta en la siguiente (no se
-//    duplica nada: sin apunte, el envío sigue pendiente).
+// 3. `SEND` → crea el evento del periodo por la cola (sin envíos) si no existe, envía el texto de
+//    Michael (+ « (atrasado)») con botones que llevan ese id y, SOLO si sale bien, apunta el envío. Si
+//    Telegram falla, se para la vuelta y ese recordatorio espera un tiempo creciente antes de volver a
+//    intentarlo (`RETRY_DELAYS_MS`, en hora real), para no reenviar cada minuto. Si el mensaje llegó pero
+//    la respuesta no (tiempo de espera), sus botones funcionan porque el evento ya existe; en el
+//    siguiente intento se puede recibir dos veces.
+// 4. Al cerrar (`stop`), se cancela el envío en curso con su AbortController: no se queda esperando y,
+//    como no se sabe si llegó, no se apunta (el evento ya existe, así que los botones sirven igual).
 // No se añade al mensaje ningún dato de la base.
-import { randomUUID } from 'node:crypto'
-import { clockOf, dueReminders, isoWeekKeyOf, monthKeyOf, reminderText, type IsCovered } from '@shared/core/reminders/schedule'
+import { clockOf, dueReminders, periodOf, reminderText, type IsCovered } from '@shared/core/reminders/schedule'
 import { coreOf, type CoreContext, type CoreRef } from '../context'
 import type { TelegramBot } from './bot'
-import { eventsForPeriods, findEvent, listReminders, recordSent, recordSkip } from './store'
+import { eventsForPeriods, listReminders, prepareEvent, recordSent, recordSkip } from './store'
 
 export const SCHEDULER_INTERVAL_MS = 60_000
+/** Esperas tras un envío fallido del mismo recordatorio y periodo (la última se repite). */
+export const RETRY_DELAYS_MS = [15 * 60_000, 30 * 60_000, 60 * 60_000] as const
 
 export interface SchedulerOptions {
   /** ¿Está cubierto el periodo? (comprobaciones de los módulos). */
   isCovered: IsCovered
-  /** Hora actual (en desarrollo se puede adelantar para probar). */
+  /** Hora actual para decidir qué toca (en desarrollo se puede adelantar para probar). */
   now?: () => Date
+  /** Hora real en milisegundos (esperas tras un fallo). */
+  realNow?: () => number
   intervalMs?: number
 }
 
@@ -33,6 +41,11 @@ export class ReminderScheduler {
   private rerun: Promise<void> | null = null
   /** Parado al cerrar la app: ya no se empieza ninguna vuelta. */
   private halted = false
+  /** Envío en curso (para cancelarlo al cerrar). */
+  private sending: AbortController | null = null
+  /** Fallos por `<recordatorio>|<periodo>`: cuántos seguidos y cuándo se puede volver a intentar. */
+  private readonly failures = new Map<string, { count: number; retryAt: number }>()
+  private readonly realNow: () => number
 
   constructor(
     ref: CoreRef,
@@ -41,6 +54,7 @@ export class ReminderScheduler {
   ) {
     this.ctx = coreOf(ref)
     this.now = opts.now ?? (() => new Date())
+    this.realNow = opts.realNow ?? (() => Date.now())
   }
 
   /** Hay una vuelta en curso. */
@@ -60,6 +74,7 @@ export class ReminderScheduler {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     this.halted = true
+    this.sending?.abort()
     await this.rerun
     await this.running
   }
@@ -89,7 +104,7 @@ export class ReminderScheduler {
     const clock = clockOf(this.now())
     const db = this.ctx.db
     const reminders = listReminders(db)
-    const events = eventsForPeriods(db, [monthKeyOf(clock.date), isoWeekKeyOf(clock.date)])
+    const events = eventsForPeriods(db, [...new Set(reminders.map((r) => periodOf(r, clock).key))])
     const isCovered: IsCovered = (r, period) => {
       try {
         return this.opts.isCovered(r, period)
@@ -104,15 +119,29 @@ export class ReminderScheduler {
         continue
       }
       if (this.halted || !this.bot.canSend()) return
+      const fkey = `${due.reminderId}|${due.periodKey}`
+      const fail = this.failures.get(fkey)
+      if (fail && this.realNow() < fail.retryAt) continue
       const reminder = reminders.find((r) => r.id === due.reminderId)!
-      const eventId = findEvent(this.ctx.db, due.reminderId, due.periodKey)?.id ?? randomUUID()
+      const eventId = await prepareEvent(this.ctx, due.reminderId, due.periodKey)
+      if (!eventId || this.halted) return
       let messageId: number
+      const ctrl = new AbortController()
+      this.sending = ctrl
       try {
-        messageId = await this.bot.sendReminder(reminderText(reminder, due.late), eventId)
+        messageId = await this.bot.sendReminder(reminderText(reminder, due.late), eventId, ctrl.signal)
       } catch {
-        // El error queda en el estado de Telegram; se reintenta en la siguiente vuelta.
+        // El error queda en el estado de Telegram. Ese recordatorio espera antes de reintentar.
+        if (!ctrl.signal.aborted) {
+          const count = (fail?.count ?? 0) + 1
+          const delay = RETRY_DELAYS_MS[Math.min(count, RETRY_DELAYS_MS.length) - 1]
+          this.failures.set(fkey, { count, retryAt: this.realNow() + delay })
+        }
         return
+      } finally {
+        this.sending = null
       }
+      this.failures.delete(fkey)
       await recordSent(this.ctx, { eventId, reminderId: due.reminderId, periodKey: due.periodKey, date: clock.date, messageId })
     }
   }

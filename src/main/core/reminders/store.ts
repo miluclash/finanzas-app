@@ -138,7 +138,9 @@ export function reminderHistory(db: Db, limit = 20): ReminderHistoryItem[] {
   const n = Math.min(Math.max(1, Math.trunc(Number.isFinite(limit) ? limit : 20)), 200)
   return db
     .all<EventRow & { title: string }>(
+      // Los eventos preparados para un envío que aún no ha salido (SENT con 0 envíos) no se enseñan.
       `SELECT e.*, r.title AS title FROM core_reminder_events e JOIN core_reminders r ON r.id = e.reminder_id
+       WHERE NOT (e.state = 'SENT' AND e.send_count = 0)
        ORDER BY e.updated_at DESC, e.rowid DESC LIMIT ${n}`
     )
     .map((r) => ({
@@ -250,6 +252,27 @@ export function recordSkip(ref: CoreRef, reminderId: string, periodKey: string, 
       )
     const after = findEvent(db, reminderId, periodKey)!
     audit(db, 'core_reminder_events', after.id, 'skip', 'Recordatorio no enviado: ya estaba hecho', eventAuditView(before), eventAuditView(after))
+  })
+}
+
+/**
+ * Crea el evento del periodo (`SENT` sin envíos) antes de enviar y devuelve su id, que es el que va en
+ * los botones. Así, si Telegram entrega el mensaje pero la respuesta no llega (tiempo de espera), sus
+ * botones siguen funcionando. Si ya existe, devuelve el suyo. Sin auditoría: la lleva el envío.
+ */
+export function prepareEvent(ref: CoreRef, reminderId: string, periodKey: string, now: () => string = () => new Date().toISOString()): Promise<string | null> {
+  const ctx = coreOf(ref)
+  return ctx.queue.enqueue('core:recordatorios.preparar', () => {
+    const db = ctx.db
+    if (!getReminder(db, reminderId)) return null
+    const ev = findEvent(db, reminderId, periodKey)
+    if (ev) return ev.id
+    const id = randomUUID()
+    db.run(
+      "INSERT INTO core_reminder_events (id, reminder_id, period_key, state, send_count, updated_at) VALUES (?, ?, ?, 'SENT', 0, ?)",
+      [id, reminderId, periodKey, now()]
+    )
+    return id
   })
 }
 

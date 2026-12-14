@@ -3,26 +3,33 @@
 //
 // Periodos:
 // - Mensual: `YYYY-MM` (del día 1 al último del mes).
-// - Semanal: semana ISO `YYYY-Www` (de lunes a domingo; el año es el del jueves de esa semana, así que
-//   el 31/12/2029, lunes, es `2030-W01`).
+// - Semanal: los 7 días que empiezan en el momento programado (p. ej. del domingo a las 18:00 al
+//   domingo siguiente a las 17:59). La clave es la semana ISO `YYYY-Www` del día programado (el año es
+//   el del jueves de esa semana: el 31/12/2029, lunes, es `2030-W01`). Así, lo del domingo puede
+//   seguir el lunes: «Recordar mañana» reenvía el lunes, y si el equipo estuvo apagado del domingo a
+//   las 18:00 al lunes, al encender sale con «(atrasado)».
 //
 // Reglas (contrato `src/shared/core/reminders-types.ts` y plan de F8):
 // - Como mucho un envío al día por recordatorio (`lastSentDate`).
 // - Mensual: desde el día `fromDay` a su hora; mientras no esté `DONE` (o `SKIPPED`), vuelve a avisar
 //   cada día a su hora hasta que acabe el mes. El mes siguiente es otro periodo.
-// - Semanal: un envío en la semana, el día `weekday` a su hora. Si el equipo estaba apagado a esa
-//   hora y la semana no ha acabado, se envía al encender.
+// - Semanal: un envío por periodo. Si el equipo estaba apagado a la hora, sale al encender (dentro del
+//   periodo, es decir, antes del siguiente momento programado).
+// - Lo que se pierde con el equipo apagado se envía al encender (decisión de Michael), salvo los
+//   periodos cuyo momento programado es anterior a la creación del recordatorio: un recordatorio
+//   nuevo no avisa «atrasado» de algo que aún no existía.
 // - `READ` («Leído»): no se repite ese día. El almacén guarda en `snoozeUntil` el día siguiente al de
 //   la pulsación, así que aquí `READ` y `SNOOZED` se tratan igual: nada antes de `snoozeUntil`. En un
-//   semanal, «Leído» cierra la semana (como `SENT`).
-// - `SNOOZED` («Recordar mañana»): vuelve a avisar el día `snoozeUntil` a su hora (en un semanal, solo
-//   si ese día sigue dentro de la semana; si no, la semana queda así).
+//   semanal, «Leído» cierra el periodo (como `SENT`).
+// - `SNOOZED` («Recordar mañana»): vuelve a avisar el día `snoozeUntil` a su hora, si ese momento sigue
+//   dentro del periodo (si no, el periodo queda así y el siguiente empieza de cero).
 // - Los reenvíos (repetición diaria, después de «Leído» o de «Recordar mañana») salen a su hora del día
 //   que toque: si el equipo se enciende antes, se espera a la hora; si se enciende después, sale ya.
 // - Primer envío del periodo: sale en cuanto ha pasado el momento previsto (día y hora). Va marcado
 //   `late` («(atrasado)») si sale otro día posterior al previsto o el mismo día más de
-//   `LATE_GRACE_MINUTES` después de la hora (el equipo estaba apagado o la app cerrada). Los reenvíos
-//   nunca van marcados.
+//   `LATE_GRACE_MINUTES` después de la hora (el equipo estaba apagado o la app cerrada, o Telegram
+//   falló). Los reenvíos nunca van marcados. Un evento creado sin envíos (`sendCount` 0, el programador
+//   lo crea justo antes de enviar) cuenta como «sin envío».
 // - Comprobación del módulo (`check`): solo se pregunta cuando algo iba a salir. Si dice que el
 //   periodo está cubierto, `SKIP` (el evento pasa a `SKIPPED` y ya no se avisa en ese periodo).
 import type { ISODate } from '../../types'
@@ -34,8 +41,15 @@ export const LATE_GRACE_MINUTES = 30
 
 export interface ReminderPeriod {
   key: string
+  /** Primer día del periodo (en un semanal, el día programado). */
   from: ISODate
+  /**
+   * Último día del periodo (incluido). En un semanal, el día anterior al siguiente día programado (la
+   * mañana de ese día, antes de la hora, también es del periodo, pero no cuenta para las comprobaciones).
+   */
   to: ISODate
+  /** Día del primer aviso del periodo (a la hora del recordatorio). */
+  start: ISODate
 }
 
 /** Día de la semana ISO: 1 = lunes … 7 = domingo. */
@@ -73,31 +87,37 @@ export function isoWeekMonday(key: string): ISODate {
   return addDays(addDays(jan4, 1 - isoWeekdayOf(jan4)), (w - 1) * 7)
 }
 
-/** Primer y último día (incluidos) de un periodo `YYYY-MM` o `YYYY-Www`. */
-export function periodRange(key: string): ReminderPeriod {
-  if (/^\d{4}-\d{2}$/.test(key)) return { key, from: `${key}-01`, to: monthEnd(key) }
-  const from = isoWeekMonday(key)
-  return { key, from, to: addDays(from, 6) }
-}
-
-/** Periodo del recordatorio que contiene `date`. */
-export function periodOf(reminder: Pick<Reminder, 'schedule'>, date: ISODate): ReminderPeriod {
-  return periodRange(reminder.schedule.kind === 'MONTHLY' ? monthKeyOf(date) : isoWeekKeyOf(date))
-}
-
-/** Día previsto del primer aviso del periodo (en un mensual, `fromDay`, sin pasar del último día). */
-export function scheduledDate(reminder: Pick<Reminder, 'schedule'>, period: ReminderPeriod): ISODate {
-  const s = reminder.schedule
-  if (s.kind === 'MONTHLY') {
-    const { y, m } = parts(period.from)
-    return makeDate(y, m, Math.min(s.fromDay, daysInMonth(y, m)))
-  }
-  return addDays(period.from, s.weekday - 1)
-}
-
 /** ¿Ya ha llegado el momento `date` + `atMinutes` según el reloj? */
 function reached(clock: ReminderClock, date: ISODate, atMinutes: number): boolean {
   return clock.date > date || (clock.date === date && clock.minutes >= atMinutes)
+}
+
+/** Periodo del recordatorio en el que cae el reloj. */
+export function periodOf(reminder: Pick<Reminder, 'schedule' | 'hour' | 'minute'>, clock: ReminderClock): ReminderPeriod {
+  const s = reminder.schedule
+  if (s.kind === 'MONTHLY') {
+    const key = monthKeyOf(clock.date)
+    const { y, m } = parts(`${key}-01`)
+    return { key, from: `${key}-01`, to: monthEnd(key), start: makeDate(y, m, Math.min(s.fromDay, daysInMonth(y, m))) }
+  }
+  // Último momento programado que ya ha llegado (hoy si ya es la hora; si no, hace 1–7 días).
+  let start = addDays(clock.date, -((isoWeekdayOf(clock.date) - s.weekday + 7) % 7))
+  if (!reached(clock, start, reminder.hour * 60 + reminder.minute)) start = addDays(start, -7)
+  return { key: isoWeekKeyOf(start), from: start, to: addDays(start, 6), start }
+}
+
+/** Reloj local de una fecha de JavaScript (hora del equipo). */
+export function clockOf(now: Date): ReminderClock {
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return { date: `${y}-${m}-${d}`, minutes: now.getHours() * 60 + now.getMinutes() }
+}
+
+/** Momento (local) de creación del recordatorio; null si no se puede leer. */
+function createdClock(r: Pick<Reminder, 'createdAt'>): ReminderClock | null {
+  const t = Date.parse(r.createdAt)
+  return Number.isFinite(t) ? clockOf(new Date(t)) : null
 }
 
 /**
@@ -121,16 +141,19 @@ export function dueReminders(
   const out: DueReminder[] = []
   for (const r of reminders) {
     if (!r.active) continue
-    const period = periodOf(r, clock.date)
+    const period = periodOf(r, clock)
     const ev = events.find((e) => e.reminderId === r.id && e.periodKey === period.key) ?? null
     const at = r.hour * 60 + r.minute
-    const first = scheduledDate(r, period)
+    const first = period.start
     let send: { late: boolean } | null = null
 
     if (ev && ev.lastSentDate === clock.date) send = null
     else if (!ev || ev.sendCount === 0) {
-      // Primer envío del periodo (también si solo hay un evento sin envíos).
-      if (ev && (ev.state === 'DONE' || ev.state === 'SKIPPED')) send = null
+      // Primer envío del periodo (también si el evento existe pero aún no ha salido nada).
+      const created = createdClock(r)
+      const createdAfter = created !== null && (created.date > first || (created.date === first && created.minutes > at))
+      if (createdAfter) send = null
+      else if (ev && (ev.state === 'DONE' || ev.state === 'SKIPPED')) send = null
       else if (ev && (ev.state === 'READ' || ev.state === 'SNOOZED') && ev.snoozeUntil && !reached(clock, ev.snoozeUntil, at)) send = null
       else if (reached(clock, first, at)) {
         const late = clock.date > first || clock.minutes > at + LATE_GRACE_MINUTES
@@ -142,7 +165,7 @@ export function dueReminders(
         case 'SKIPPED':
           break
         case 'SENT':
-          // Mensual: repetición diaria a su hora. Semanal: un envío por semana.
+          // Mensual: repetición diaria a su hora. Semanal: un envío por periodo.
           if (r.schedule.kind === 'MONTHLY' && reached(clock, clock.date, at)) send = { late: false }
           break
         case 'READ':
@@ -159,14 +182,6 @@ export function dueReminders(
     else out.push({ reminderId: r.id, periodKey: period.key, action: 'SEND', late: send.late })
   }
   return out
-}
-
-/** Reloj local de una fecha de JavaScript (hora del equipo). */
-export function clockOf(now: Date): ReminderClock {
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return { date: `${y}-${m}-${d}`, minutes: now.getHours() * 60 + now.getMinutes() }
 }
 
 /** Texto que se envía: el de Michael, tal cual, con « (atrasado)» si va fuera de su hora. */

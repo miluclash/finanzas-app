@@ -206,11 +206,14 @@ export class TelegramClient {
     return { username: typeof r?.username === 'string' ? `@${r.username}` : null }
   }
 
-  /** Envía un texto sin formato (con botones si se dan). Devuelve el id del mensaje. */
-  async sendMessage(chatId: number, text: string, keyboard?: InlineKeyboard): Promise<number> {
+  /**
+   * Envía un texto sin formato (con botones si se dan). Devuelve el id del mensaje. Con `signal` se puede
+   * cancelar (al cerrar la app); entonces lanza `TelegramError` y no se sabe si llegó.
+   */
+  async sendMessage(chatId: number, text: string, keyboard?: InlineKeyboard, signal?: AbortSignal): Promise<number> {
     const body: Record<string, unknown> = { chat_id: chatId, text, disable_web_page_preview: true }
     if (keyboard) body.reply_markup = { inline_keyboard: keyboard }
-    const r = await this.call<{ message_id?: unknown }>('sendMessage', body, this.requestTimeoutMs)
+    const r = await this.call<{ message_id?: unknown }>('sendMessage', body, this.requestTimeoutMs, signal)
     if (typeof r?.message_id !== 'number') throw new TelegramError('bad_response', TELEGRAM_MESSAGES.bad_response)
     return r.message_id
   }

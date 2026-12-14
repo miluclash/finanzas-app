@@ -11,7 +11,7 @@ import { envTokenStore, memoryTokenStore, TELEGRAM_TOKEN_VAR, type TokenStore } 
 import { RemindersService } from '../../src/main/core/reminders/service'
 import { findEvent, listReminders, readBackgroundSettings } from '../../src/main/core/reminders/store'
 import { TelegramClient, TelegramError, callbackData, parseCallbackData } from '../../src/main/core/reminders/telegram'
-import { entrenoApp } from '../entreno/helpers'
+import { entrenoApp, escribir } from '../entreno/helpers'
 
 // Tokens inventados que se construyen al ejecutar: ningún texto del repo tiene forma de token real
 // (así los escáneres de secretos no los confunden con uno de verdad).
@@ -64,12 +64,15 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function montar(opts: { tokens?: TokenStore; now?: () => Date } = {}) {
+async function montar(opts: { tokens?: TokenStore; now?: () => Date; realNow?: () => Date } = {}) {
   const app = await entrenoApp()
+  // Los recordatorios iniciales se crean al migrar (hoy de verdad): para el reloj de los tests, se
+  // crearon el lunes 07/12/2026 a las 00:00 (así el semanal del domingo 6 no cuenta).
+  escribir(app.ctx, () => app.db.run('UPDATE core_reminders SET created_at = ?', [new Date(2026, 11, 7, 0, 0).toISOString()]))
   // Lunes 07/12/2026 a mediodía: aún no toca ningún recordatorio inicial.
   let fecha = new Date(2026, 11, 7, 12, 0)
   const now = opts.now ?? (() => fecha)
-  const svc = new RemindersService(app.ctx, { tokens: opts.tokens ?? memoryTokenStore(), now })
+  const svc = new RemindersService(app.ctx, { tokens: opts.tokens ?? memoryTokenStore(), now, realNow: opts.realNow ?? now })
   return {
     ...app,
     svc,
@@ -220,6 +223,18 @@ describe('bot: token, vincular y estado', () => {
     expect(readBackgroundSettings(m.db).tray).toBe(false)
   })
 
+  it('el código caduca en hora real aunque el reloj de los recordatorios vaya desplazado, y caducado sale del estado', async () => {
+    let real = new Date(2026, 11, 14, 19, 0).getTime()
+    const m = await montar({ now: () => new Date(2026, 11, 8, 10, 0), realNow: () => new Date(real) })
+    await m.h['telegram.setToken'](TOKEN)
+    const st = await m.h['telegram.linkStart']()
+    expect(Date.parse(st.linking!.expiresAt)).toBe(real + 10 * 60_000)
+    real += 10 * 60_000
+    expect(m.h['telegram.status']().linking).toBeNull()
+    await m.svc.bot.handleUpdate({ update_id: 1, message: { message_id: 1, chat: { id: MI_CHAT, type: 'private' }, text: `/start ${st.linking!.code}` } })
+    expect(m.h['telegram.status']().linked).toBe(false)
+  })
+
   it('mensaje de prueba, activar/pausar y quitar el token (desvincula)', async () => {
     const m = await montar()
     await expect(m.h['telegram.test']()).rejects.toBeInstanceOf(UserError)
@@ -341,20 +356,52 @@ describe('programador', () => {
     expect(findEvent(m.db, 'rec-transferencia', '2026-12')).toMatchObject({ id: ev.id, sendCount: 2, lastSentDate: '2026-12-09' })
   })
 
-  it('si Telegram falla no apunta nada y reintenta en la siguiente vuelta, sin duplicar', async () => {
-    const m = await montar()
+  it('el evento se crea antes de enviar (sus botones valen aunque la respuesta no llegue); tras un fallo espera 15 min, sin duplicar', async () => {
+    let real = new Date(2026, 11, 8, 10, 0).getTime()
+    const m = await montar({ realNow: () => new Date(real) })
     await vincular(m)
     m.ponerHora(new Date(2026, 11, 8, 10, 0))
     tg.respuestas.sendMessage = () => Promise.reject(new TypeError('fetch failed'))
     await m.svc.evaluate()
-    expect(findEvent(m.db, 'rec-transferencia', '2026-12')).toBeNull()
+    const preparado = findEvent(m.db, 'rec-transferencia', '2026-12')!
+    expect(preparado).toMatchObject({ state: 'SENT', sendCount: 0, lastSentDate: null })
+    // El intento llevaba en los botones el id de ese evento.
+    const intento = tg.llamadas.filter((l) => l.method === 'sendMessage').pop()!
+    expect(JSON.stringify(intento.body.reply_markup)).toContain(preparado.id)
     expect(m.h['telegram.status']().lastError?.code).toBe('unreachable')
+    // El historial no enseña el evento preparado sin envíos.
+    expect(m.h['recordatorios.history']()).toEqual([])
     delete tg.respuestas.sendMessage
     tg.llamadas.length = 0
+    // Un minuto después: aún espera (no reintenta cada minuto).
+    real += 60_000
+    m.ponerHora(new Date(2026, 11, 8, 10, 1))
+    await m.svc.evaluate()
+    expect(tg.llamadas.filter((l) => l.method === 'sendMessage')).toEqual([])
+    // A los 15 minutos, reintenta con el mismo evento.
+    real += 14 * 60_000
+    m.ponerHora(new Date(2026, 11, 8, 10, 15))
     await m.svc.evaluate()
     expect(tg.llamadas.filter((l) => l.method === 'sendMessage')).toHaveLength(1)
-    expect(findEvent(m.db, 'rec-transferencia', '2026-12')!.sendCount).toBe(1)
+    expect(findEvent(m.db, 'rec-transferencia', '2026-12')).toMatchObject({ id: preparado.id, sendCount: 1, lastSentDate: '2026-12-08' })
     expect(m.h['telegram.status']().lastError).toBeNull()
+  })
+
+  it('al parar, el envío en curso se cancela y no se apunta (el evento ya existe)', async () => {
+    const m = await montar()
+    await vincular(m)
+    m.ponerHora(new Date(2026, 11, 8, 10, 0))
+    let empezado: () => void = () => undefined
+    const enCurso = new Promise<void>((r) => (empezado = r))
+    tg.fake.mockImplementation(async (url: string, init: RequestInit) => {
+      empezado()
+      return new Promise<Response>((_res, rej) => init.signal!.addEventListener('abort', () => rej(new DOMException('abort', 'AbortError'))))
+    })
+    const vuelta = m.svc.evaluate()
+    await enCurso
+    await m.svc.stop()
+    await vuelta
+    expect(findEvent(m.db, 'rec-transferencia', '2026-12')).toMatchObject({ sendCount: 0 })
   })
 
   it('no solapa vueltas', async () => {
@@ -377,8 +424,10 @@ describe('programador', () => {
     await m.svc.evaluate()
     expect(spy).toHaveBeenCalledWith(m.ctx, { ruleId: 'regla' }, { from: '2026-12-01', to: '2026-12-31' })
     expect(findEvent(m.db, 'rec-transferencia', '2026-12')).toMatchObject({ state: 'SKIPPED', sendCount: 0 })
+    // El semanal del domingo 13 a las 18:00 se perdió con el equipo apagado: también sale, atrasado.
     expect(tg.llamadas.filter((l) => l.method === 'sendMessage').map((l) => l.body.text)).toEqual([
-      'Recuerda revisar y crear el plan de inversión del mes (atrasado)'
+      'Recuerda revisar y crear el plan de inversión del mes (atrasado)',
+      'Recuerda hacer la verificación de saldos de las cuentas de Finanzas (atrasado)'
     ])
   })
 

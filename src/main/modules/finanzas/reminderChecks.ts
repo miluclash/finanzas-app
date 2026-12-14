@@ -2,10 +2,15 @@
 // recurrentes de siempre (`matchOccurrences`), sin cambiar la lógica financiera.
 //
 // `finanzas.recurrenteCubierta` (param `ruleId`): el periodo del recordatorio (mes o semana) está
-// cubierto si la regla recurrente de transferencia tiene alguna fecha prevista dentro de él y todas
-// tienen un movimiento emparejado. Sin fechas previstas en el periodo (o regla inactiva o borrada), no
-// está cubierto: se avisa igual.
-import { matchOccurrences } from '@shared/modules/finanzas/recurring'
+// cubierto si se cumple una de estas dos (regla activa; si no, o si no existe, se avisa igual):
+// - la regla tiene alguna fecha prevista dentro del periodo y todas tienen un movimiento emparejado
+//   (aunque el movimiento sea de unos días antes o después, dentro del margen de siempre);
+// - algún movimiento emparejado con la regla tiene fecha dentro del periodo, aunque la fecha prevista
+//   a la que se emparejó esté en otro mes (p. ej. regla anclada el día 28 y transferencia hecha el 9).
+// Las dos salen de `matchOccurrences` (el mismo emparejamiento de Recurrentes), mirando también las
+// fechas previstas que están a menos de su margen (`matchWindowDays`) del periodo.
+import { addDays } from '@shared/dates'
+import { matchOccurrences, matchWindowDays } from '@shared/modules/finanzas/recurring'
 import type { ReminderCheckDef } from '../../core/registry'
 import { AppState } from './appState'
 
@@ -28,8 +33,11 @@ export const FINANZAS_REMINDER_CHECKS: readonly ReminderCheckDef[] = [
       const ctx = AppState.for(core).ctx()
       const rule = ctx.ruleById.get(params.ruleId ?? '')
       if (!rule || !rule.active) return false
-      const occ = matchOccurrences(ctx, rule, period.from, period.to)
-      return occ.length > 0 && occ.every((o) => o.matchedTxId !== null)
+      const w = matchWindowDays(rule)
+      const occ = matchOccurrences(ctx, rule, addDays(period.from, -w), addDays(period.to, w))
+      const inside = occ.filter((o) => o.date >= period.from && o.date <= period.to)
+      if (inside.length > 0 && inside.every((o) => o.matchedTxId !== null)) return true
+      return occ.some((o) => o.matchedDate !== null && o.matchedDate >= period.from && o.matchedDate <= period.to)
     }
   }
 ]
