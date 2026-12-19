@@ -2,8 +2,9 @@
 // de Telegram y de segundo plano (`core_settings`).
 //
 // - Lecturas síncronas desde la base en memoria (siempre la actual del contexto).
-// - Escrituras por la cola, con etiquetas `core:recordatorios.*` y auditoría. La auditoría nunca
-//   lleva el texto del mensaje (lo que llega al móvil): solo el nombre corto, el horario y el estado.
+// - Escrituras por la cola, con etiquetas `core:recordatorios.*` y auditoría (salvo los datos técnicos:
+//   el evento preparado antes de enviar y el `offset` de Telegram). La auditoría nunca lleva el texto
+//   del mensaje (lo que llega al móvil): solo el nombre corto, el horario y el estado.
 // - Ids nuevos con `randomUUID`.
 import { randomUUID } from 'node:crypto'
 import type { ISODate } from '@shared/types'
@@ -351,6 +352,7 @@ export function applyAction(ref: CoreRef, eventId: string, action: ReminderActio
 export const REMINDER_SETTING_KEYS = {
   telegramEnabled: 'telegram.enabled',
   telegramChatId: 'telegram.chatId',
+  telegramUpdateOffset: 'telegram.updateOffset',
   tray: 'app.tray',
   openAtLogin: 'app.openAtLogin'
 } as const
@@ -365,6 +367,30 @@ export function readTelegramSettings(db: Db): TelegramSettings {
   const chat = readSetting(db, REMINDER_SETTING_KEYS.telegramChatId)
   const chatId = typeof chat === 'number' && Number.isSafeInteger(chat) ? chat : null
   return { enabled: enabled === true && chatId !== null, chatId }
+}
+
+/**
+ * Siguiente `offset` de `getUpdates` guardado para un bot (el número antes de «:» en su token; no es
+ * secreto). Con otro bot, o si no hay nada guardado, 0.
+ */
+export function readUpdateOffset(db: Db, botId: string): number {
+  const v = readSetting(db, REMINDER_SETTING_KEYS.telegramUpdateOffset)
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return 0
+  const { bot, offset } = v as { bot?: unknown; offset?: unknown }
+  return bot === botId && typeof offset === 'number' && Number.isSafeInteger(offset) && offset > 0 ? offset : 0
+}
+
+/**
+ * Guarda el `offset` de `getUpdates` (por la cola) para que, tras reiniciar, no se vuelva a atender
+ * una pulsación ya atendida. Solo si avanza. Sin auditoría: es un dato técnico, no un cambio de Michael.
+ */
+export function saveUpdateOffset(ref: CoreRef, botId: string, offset: number): Promise<void> {
+  const ctx = coreOf(ref)
+  if (!botId || !Number.isSafeInteger(offset) || offset <= 0) return Promise.resolve()
+  return ctx.queue.enqueue('core:recordatorios.offset', () => {
+    if (offset <= readUpdateOffset(ctx.db, botId)) return
+    writeSetting(ctx.db, REMINDER_SETTING_KEYS.telegramUpdateOffset, { bot: botId, offset })
+  })
 }
 
 export function readBackgroundSettings(db: Db): BackgroundSettings {

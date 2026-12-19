@@ -9,7 +9,7 @@ import { readEnvVar, writeEnvVar } from '../../src/main/core/envFile'
 import { UserError } from '../../src/main/core/errors'
 import { envTokenStore, memoryTokenStore, TELEGRAM_TOKEN_VAR, type TokenStore } from '../../src/main/core/reminders/bot'
 import { RemindersService } from '../../src/main/core/reminders/service'
-import { findEvent, listReminders, readBackgroundSettings } from '../../src/main/core/reminders/store'
+import { findEvent, listReminders, readBackgroundSettings, readUpdateOffset } from '../../src/main/core/reminders/store'
 import { TelegramClient, TelegramError, callbackData, parseCallbackData } from '../../src/main/core/reminders/telegram'
 import { entrenoApp, escribir } from '../entreno/helpers'
 
@@ -315,6 +315,79 @@ describe('bot: botones y chats ajenos', () => {
     const gets = tg.llamadas.filter((l) => l.method === 'getUpdates').map((l) => l.body.offset)
     expect(gets).toEqual([0, 701])
     expect(findEvent(m.db, 'rec-transferencia', '2026-12')!.state).toBe('DONE')
+  })
+
+  it('el offset se guarda en core_settings por la cola solo cuando avanza, y tras reiniciar no se repite la pulsación', async () => {
+    const m = await conEvento()
+    const spy = vi.spyOn(m.ctx.queue, 'enqueue')
+    // Vuelta vacía: no escribe nada.
+    await m.svc.bot.pollOnce()
+    expect(spy).not.toHaveBeenCalled()
+    tg.updates.push([{ ...pulsar(MI_CHAT, callbackData(m.ev.id, 'SNOOZE')), update_id: 700 }])
+    await m.svc.bot.pollOnce()
+    expect(spy.mock.calls.map((c) => c[0])).toEqual(['core:recordatorios.aplazar', 'core:recordatorios.offset'])
+    expect(readUpdateOffset(m.db, TOKEN.split(':')[0])).toBe(701)
+    // Sin auditoría del offset.
+    expect(m.db.all("SELECT 1 FROM audit_log WHERE entity_id = 'telegram' AND summary LIKE '%offset%'")).toEqual([])
+    // Otra vuelta vacía: tampoco escribe.
+    spy.mockClear()
+    await m.svc.bot.pollOnce()
+    expect(spy).not.toHaveBeenCalled()
+
+    // «Reinicio»: otro servicio sobre la misma base. Lee el offset guardado y no vuelve a atender la
+    // pulsación (si Telegram la devolviera con offset 0, el aplazamiento se repetiría con otro día).
+    const tokens = memoryTokenStore(TOKEN)
+    const svc2 = new RemindersService(m.ctx, { tokens, now: () => new Date(2026, 11, 10, 9, 0) })
+    tg.llamadas.length = 0
+    await svc2.bot.pollOnce()
+    expect(tg.llamadas.filter((l) => l.method === 'getUpdates').map((l) => l.body.offset)).toEqual([701])
+    expect(findEvent(m.db, 'rec-transferencia', '2026-12')).toMatchObject({ state: 'SNOOZED', snoozeUntil: '2026-12-09' })
+    // Con otro bot, el offset guardado no vale: empieza en 0.
+    tokens.set(OTRO_TOKEN)
+    tg.llamadas.length = 0
+    await svc2.bot.pollOnce()
+    expect(tg.llamadas.filter((l) => l.method === 'getUpdates').map((l) => l.body.offset)).toEqual([0])
+  })
+})
+
+describe('bot: long polling', () => {
+  it('cambiar el token (reinicio) y vincular a la vez no arranca dos bucles', async () => {
+    const m = await montar()
+    // Sin espera entre reintentos: si quedara un segundo bucle vivo, volvería a leer enseguida.
+    const svc = new RemindersService(m.ctx, { tokens: memoryTokenStore(TOKEN), now: () => new Date(2026, 11, 7, 12, 0), backoff: () => 0 })
+    const h = svc.handlers()
+    let activos = 0
+    let maximo = 0
+    const base = tg.fake.getMockImplementation()!
+    tg.fake.mockImplementation(async (url: string, init: RequestInit) => {
+      if (!url.endsWith('/getUpdates')) return base(url, init)
+      activos++
+      maximo = Math.max(maximo, activos)
+      // Al cancelarla, la lectura tarda un poco en terminar: así el bucle anterior sigue vivo cuando
+      // «Vincular» pide arrancar el long polling.
+      return new Promise<Response>((_res, rej) =>
+        init.signal!.addEventListener('abort', () =>
+          setTimeout(() => {
+            activos--
+            rej(new DOMException('abort', 'AbortError'))
+          }, 15)
+        )
+      )
+    })
+    const espera = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    svc.bot.start()
+    await espera(20)
+    expect(activos).toBe(1)
+    // Cambiar el token reinicia el bucle; mientras el anterior termina, «Vincular» pide arrancarlo.
+    await h['telegram.setToken'](OTRO_TOKEN)
+    await h['telegram.linkStart']()
+    await espera(80)
+    expect(activos).toBe(1)
+    expect(maximo).toBe(1)
+    expect(svc.bot.busy).toBe(true)
+    await svc.bot.stop()
+    expect(activos).toBe(0)
+    expect(svc.bot.busy).toBe(false)
   })
 })
 

@@ -177,7 +177,30 @@ describe('mensual desde el día 8', () => {
     expect(dueReminders([rec()], [preparado], at('2026-12-08', '10:20'), nunca)).toEqual([{ reminderId: 'r1', periodKey: '2026-12', action: 'SEND', late: false }])
   })
 
-  it('creado después del momento programado: ese periodo no avisa; el siguiente sí', () => {
+  it('mensual creado después de su día: avisa desde la siguiente hora programada y repite hasta fin de mes', () => {
+    // Creado el 12 a las 12:00 con «desde el día 8 a las 10:00»: hoy ya pasó la hora, así que mañana.
+    const nuevo = rec({ createdAt: new Date(2026, 11, 12, 12, 0).toISOString() })
+    expect(dueReminders([nuevo], [], at('2026-12-12', '12:01'), nunca)).toEqual([])
+    expect(dueReminders([nuevo], [], at('2026-12-12', '23:59'), nunca)).toEqual([])
+    expect(dueReminders([nuevo], [], at('2026-12-13', '09:59'), nunca)).toEqual([])
+    expect(dueReminders([nuevo], [], at('2026-12-13', '10:00'), nunca)).toEqual([{ reminderId: 'r1', periodKey: '2026-12', action: 'SEND', late: false }])
+    // Después, la repetición diaria de siempre.
+    const enviado = ev('SENT', { lastSentDate: '2026-12-13' })
+    expect(dueReminders([nuevo], [enviado], at('2026-12-14', '10:00'), nunca)).toEqual([{ reminderId: 'r1', periodKey: '2026-12', action: 'SEND', late: false }])
+    // Si el 13 el equipo estaba apagado, sale al encender, atrasado respecto al día 13 (no al 8).
+    expect(dueReminders([nuevo], [], at('2026-12-14', '08:00'), nunca)).toEqual([{ reminderId: 'r1', periodKey: '2026-12', action: 'SEND', late: true }])
+    // Creado el 12 a las 9:00 (antes de su hora): ese mismo día a las 10:00, a tiempo.
+    const mismoDia = rec({ createdAt: new Date(2026, 11, 12, 9, 0).toISOString() })
+    expect(dueReminders([mismoDia], [], at('2026-12-12', '09:30'), nunca)).toEqual([])
+    expect(dueReminders([mismoDia], [], at('2026-12-12', '10:00'), nunca)).toEqual([{ reminderId: 'r1', periodKey: '2026-12', action: 'SEND', late: false }])
+    // Creado el último día del mes pasada la hora: ese mes ya no avisa; el siguiente, el día 8.
+    const ultimo = rec({ createdAt: new Date(2026, 11, 31, 11, 0).toISOString() })
+    expect(dueReminders([ultimo], [], at('2026-12-31', '23:00'), nunca)).toEqual([])
+    expect(dueReminders([ultimo], [], at('2027-01-07', '10:00'), nunca)).toEqual([])
+    expect(dueReminders([ultimo], [], at('2027-01-08', '10:00'), nunca)).toEqual([{ reminderId: 'r1', periodKey: '2027-01', action: 'SEND', late: false }])
+  })
+
+  it('creado después del momento programado: no avisa de golpe al crearlo; el siguiente periodo, normal', () => {
     const nuevo = rec({ createdAt: new Date(2026, 11, 14, 12, 0).toISOString() })
     expect(dueReminders([nuevo], [], at('2026-12-14', '12:05'), nunca)).toEqual([])
     expect(dueReminders([nuevo], [], at('2027-01-08', '10:00'), nunca)).toHaveLength(1)
@@ -219,11 +242,37 @@ describe('semanal el domingo a las 18:00 (periodo de domingo 18:00 a domingo 17:
     expect(dueReminders([semanal()], [evW('READ', { snoozeUntil: '2026-12-21' })], at('2026-12-20', '23:00'), nunca)).toEqual([])
   })
 
-  it('equipo apagado a la hora: al encender, atrasado (también el lunes y hasta el domingo siguiente antes de la hora)', () => {
+  it('equipo apagado a la hora: al encender, atrasado (también el lunes y hasta el sábado)', () => {
     expect(dueReminders([semanal()], [], at('2026-12-20', '21:00'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W51', action: 'SEND', late: true }])
     // Apagado del domingo 18:00 al lunes: sale el lunes al encender, con «(atrasado)».
     expect(dueReminders([semanal()], [], at('2026-12-21', '09:00'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W51', action: 'SEND', late: true }])
-    expect(dueReminders([semanal()], [], at('2026-12-27', '17:59'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W51', action: 'SEND', late: true }])
+    expect(dueReminders([semanal()], [], at('2026-12-26', '23:59'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W51', action: 'SEND', late: true }])
+  })
+
+  it('apagado toda la semana y encendido el domingo antes de la hora: nada atrasado; a su hora, solo el nuevo (un envío ese día)', () => {
+    // El periodo del domingo 13 no se avisó. El domingo 20 a las 9:00 ya no sale «(atrasado)».
+    expect(dueReminders([semanal()], [], at('2026-12-20', '09:00'), nunca)).toEqual([])
+    expect(dueReminders([semanal()], [], at('2026-12-20', '17:59'), nunca)).toEqual([])
+    // Tampoco con el evento preparado de un intento fallido de esa semana.
+    const preparado = evW('SENT', { periodKey: '2026-W50', sendCount: 0, lastSentDate: null })
+    expect(dueReminders([semanal()], [preparado], at('2026-12-20', '09:00'), nunca)).toEqual([])
+    // A las 18:00, el del periodo nuevo, a tiempo.
+    expect(dueReminders([semanal()], [preparado], at('2026-12-20', '18:00'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W51', action: 'SEND', late: false }])
+    // Si el sábado 19 se encendió, el atrasado sí salió ese día (otro día distinto del domingo).
+    expect(dueReminders([semanal()], [], at('2026-12-19', '22:00'), nunca)).toEqual([{ reminderId: 'w1', periodKey: '2026-W50', action: 'SEND', late: true }])
+  })
+
+  it('a lo largo de un día cualquiera, como mucho un envío por recordatorio (semanal, cada minuto del domingo)', () => {
+    const eventos: ReminderEvent[] = []
+    const envios: string[] = []
+    for (let min = 0; min < 24 * 60; min++) {
+      const c: ReminderClock = { date: '2026-12-20', minutes: min }
+      for (const d of dueReminders([semanal()], eventos, c, nunca)) {
+        envios.push(`${d.periodKey} ${min}`)
+        eventos.push(evW('SENT', { periodKey: d.periodKey, lastSentDate: c.date }))
+      }
+    }
+    expect(envios).toEqual([`2026-W51 ${18 * 60}`])
   })
 
   it('el miércoles: se perdió el aviso del miércoles a las 18:00 y sale al encender, atrasado', () => {

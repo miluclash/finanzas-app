@@ -8,7 +8,9 @@
 //   `/start <código>` correcto desde un chat privado guarda ese chat (por la cola).
 // - Todo lo que llega de otro chat se ignora. Una pulsación de un evento que no existe se responde sin
 //   hacer nada. Nada de lo que llega por Telegram toca datos financieros: solo el estado del evento.
-// - El long polling solo corre con token; los envíos, solo si están activados y hay chat vinculado.
+// - El long polling solo corre con token (un solo bucle a la vez); los envíos, solo si están activados
+//   y hay chat vinculado. El `offset` de `getUpdates` se guarda en `core_settings`
+//   (`telegram.updateOffset`, por la cola) cada vez que avanza, para no repetir pulsaciones al reiniciar.
 // - Errores de Telegram (red, token…): van a `lastError` del estado, no se lanzan a la interfaz. Lo que
 //   falta por parte de Michael (token con mal formato, sin vincular…) sí se lanza como `UserError`.
 import { randomInt } from 'node:crypto'
@@ -18,7 +20,7 @@ import { clockOf } from '@shared/core/reminders/schedule'
 import { coreOf, type CoreContext, type CoreRef } from '../context'
 import { readEnvVar, writeEnvVar } from '../envFile'
 import { UserError } from '../errors'
-import { applyAction, linkChat, readTelegramSettings, setTelegramEnabled, unlinkChat } from './store'
+import { applyAction, linkChat, readTelegramSettings, readUpdateOffset, saveUpdateOffset, setTelegramEnabled, unlinkChat } from './store'
 import {
   TELEGRAM_MESSAGES,
   TelegramClient,
@@ -43,6 +45,11 @@ export interface TokenStore {
   get(): string | null
   set(token: string): void
   clear(): void
+}
+
+/** Id del bot: el número antes de «:» en el token (no es secreto; sirve para saber de qué bot es el `offset`). */
+function botIdOf(token: string): string {
+  return token.split(':')[0]
 }
 
 /** Token en el `.env` de la carpeta de datos. */
@@ -112,7 +119,9 @@ export class TelegramBot {
   private usernameFor: string | null = null
   private lastError: { code: TelegramErrorCode; message: string } | null = null
   private linking: { code: string; expiresAt: string } | null = null
+  /** Siguiente `offset` de `getUpdates` y bot al que corresponde (se lee de la base al empezar). */
   private offset = 0
+  private offsetFor: string | null = null
   private polling = false
   private pollAbort: AbortController | null = null
   private loop: Promise<void> | null = null
@@ -212,7 +221,8 @@ export class TelegramBot {
     this.botUsername = username
     this.usernameFor = token.slice(-4)
     this.lastError = error ? { code: error.code, message: error.message } : null
-    this.offset = 0
+    // El `offset` se vuelve a leer de la base para el bot de este token (con otro bot, 0).
+    this.offsetFor = null
     this.restartPolling()
     return this.status()
   }
@@ -369,22 +379,42 @@ export class TelegramBot {
         throw e
       }
     }
+    // El `offset` guardado evita volver a atender, tras reiniciar, una pulsación ya atendida.
+    const botId = botIdOf(token)
+    if (this.offsetFor !== botId) {
+      this.offset = readUpdateOffset(this.ctx.db, botId)
+      this.offsetFor = botId
+    }
     const updates = await client.getUpdates(this.offset, signal)
     if (this.lastError && (this.lastError.code === 'unreachable' || this.lastError.code === 'timeout')) this.lastError = null
+    const before = this.offset
     for (const u of updates) {
       this.offset = Math.max(this.offset, u.update_id + 1)
       await this.handleUpdate(u)
     }
+    // Solo se escribe en la base cuando avanza (las vueltas vacías no escriben).
+    if (this.offset > before) {
+      try {
+        await saveUpdateOffset(this.ctx, botId, this.offset)
+      } catch (e) {
+        console.warn('[telegram] No se ha podido guardar el offset:', e instanceof Error ? e.name : 'error')
+      }
+    }
   }
 
-  /** Arranca el long polling si hay token (si ya corre, no hace nada). */
+  /**
+   * Arranca el long polling si hay token. Si ya corre, o si el bucle anterior aún está terminando (un
+   * reinicio en curso, que ya lo arrancará al acabar), no hace nada: nunca hay dos bucles a la vez.
+   */
   ensurePolling(): void {
-    if (!this.started || this.polling || !this.token()) return
+    if (!this.started || this.polling || this.loop || !this.token()) return
     this.polling = true
-    this.loop = this.runLoop().finally(() => {
+    const loop: Promise<void> = this.runLoop().finally(() => {
+      if (this.loop !== loop) return
       this.polling = false
       this.loop = null
     })
+    this.loop = loop
   }
 
   private restartPolling(): void {

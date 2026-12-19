@@ -13,11 +13,13 @@
 // - Como mucho un envío al día por recordatorio (`lastSentDate`).
 // - Mensual: desde el día `fromDay` a su hora; mientras no esté `DONE` (o `SKIPPED`), vuelve a avisar
 //   cada día a su hora hasta que acabe el mes. El mes siguiente es otro periodo.
-// - Semanal: un envío por periodo. Si el equipo estaba apagado a la hora, sale al encender (dentro del
-//   periodo, es decir, antes del siguiente momento programado).
-// - Lo que se pierde con el equipo apagado se envía al encender (decisión de Michael), salvo los
-//   periodos cuyo momento programado es anterior a la creación del recordatorio: un recordatorio
-//   nuevo no avisa «atrasado» de algo que aún no existía.
+// - Semanal: un envío por periodo. Si el equipo estaba apagado a la hora, sale al encender dentro del
+//   periodo, pero no el día del siguiente momento programado: ese día sale solo el del periodo nuevo,
+//   a su hora (nunca dos envíos el mismo día).
+// - Lo que se pierde con el equipo apagado se envía al encender (decisión de Michael), salvo lo
+//   programado antes de la creación del recordatorio: un recordatorio nuevo no avisa «atrasado» de
+//   algo que aún no existía. Un mensual creado después de su día empieza a avisar en la siguiente hora
+//   programada tras crearlo (y repite cada día hasta fin de mes); un semanal, en el periodo siguiente.
 // - `READ` («Leído»): no se repite ese día. El almacén guarda en `snoozeUntil` el día siguiente al de
 //   la pulsación, así que aquí `READ` y `SNOOZED` se tratan igual: nada antes de `snoozeUntil`. En un
 //   semanal, «Leído» cierra el periodo (como `SENT`).
@@ -121,6 +123,22 @@ function createdClock(r: Pick<Reminder, 'createdAt'>): ReminderClock | null {
 }
 
 /**
+ * Día del primer envío del periodo (a la hora `at`), o null si ese periodo no avisa. Normalmente es
+ * `period.start`. Si el recordatorio se creó después de ese momento:
+ * - Mensual: el primer aviso es la siguiente hora programada tras la creación (hoy si aún no ha
+ *   llegado la hora; si no, mañana), siempre que caiga dentro del mes. Desde ahí, todo como siempre.
+ * - Semanal: ese periodo no avisa (el siguiente, sí).
+ */
+function firstSendDay(r: Reminder, period: ReminderPeriod, at: number): ISODate | null {
+  const created = createdClock(r)
+  const start = period.start
+  if (created === null || created.date < start || (created.date === start && created.minutes <= at)) return start
+  if (r.schedule.kind === 'WEEKLY') return null
+  const day = created.minutes <= at ? created.date : addDays(created.date, 1)
+  return day <= period.to ? day : null
+}
+
+/**
  * Comprueba si el periodo está cubierto (la comprobación del módulo dice que ya está hecho). Solo se
  * llama para recordatorios con `check` y cuando algo iba a salir. Si lanza, el que llama decide (el
  * programador lo trata como «no cubierto»).
@@ -144,15 +162,16 @@ export function dueReminders(
     const period = periodOf(r, clock)
     const ev = events.find((e) => e.reminderId === r.id && e.periodKey === period.key) ?? null
     const at = r.hour * 60 + r.minute
-    const first = period.start
     let send: { late: boolean } | null = null
 
     if (ev && ev.lastSentDate === clock.date) send = null
     else if (!ev || ev.sendCount === 0) {
       // Primer envío del periodo (también si el evento existe pero aún no ha salido nada).
-      const created = createdClock(r)
-      const createdAfter = created !== null && (created.date > first || (created.date === first && created.minutes > at))
-      if (createdAfter) send = null
+      const first = firstSendDay(r, period, at)
+      if (first === null) send = null
+      // Semanal: el día del siguiente momento programado (antes de su hora) ya no sale el atrasado de
+      // este periodo; a su hora sale el del periodo nuevo (así nunca hay dos envíos el mismo día).
+      else if (r.schedule.kind === 'WEEKLY' && clock.date > period.to) send = null
       else if (ev && (ev.state === 'DONE' || ev.state === 'SKIPPED')) send = null
       else if (ev && (ev.state === 'READ' || ev.state === 'SNOOZED') && ev.snoozeUntil && !reached(clock, ev.snoozeUntil, at)) send = null
       else if (reached(clock, first, at)) {
