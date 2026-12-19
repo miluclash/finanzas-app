@@ -35,7 +35,7 @@ Datos de prueba separados de los reales: `FINANZAS_DATA_DIR=<carpeta>` antes de 
 5. **Migraciones solo hacia delante**, una por cambio, nunca editar una migración ya publicada. Antes de aplicar migraciones, la app hace copia de seguridad automática.
 6. **Tablas nuevas con prefijo**: `trn_` (entreno), `core_` (núcleo compartido). Las tablas de finanzas no se renombran.
 7. **Privacidad**: el repo es público. Nada de datos reales, capturas con datos reales, `.env` ni archivos de Hevy en el repo. Las claves van en un `.env` fuera del repo (en la carpeta de datos), y `.env` está en `.gitignore`.
-8. **IA solo local** (Ollama en `localhost`). Ninguna llamada a APIs externas de IA. El servidor MCP antiguo se eliminó en F6; el asistente local vive en `src/main/core/ai/` y solo `ollama.ts` habla por la red.
+8. **IA solo local** (Ollama en `localhost`). Ninguna llamada a APIs externas de IA. El servidor MCP antiguo se eliminó en F6; el asistente local vive en `src/main/core/ai/` y solo `ollama.ts` habla por la red. **Única excepción (F8)**: `src/main/core/reminders/telegram.ts` envía los recordatorios, solo a `https://api.telegram.org` y sin seguir redirecciones. Los mensajes son el texto que escribe Michael, sin datos de la base, y nada de lo que llega desde Telegram toca datos financieros. Lo comprueba `tests/core/reglas.test.ts`.
 9. **Todo lo configurable es editable desde la app**: catálogos, objetivos, planes, gráficos, parámetros de métricas.
 10. Interfaz y textos en **español de España**, tono cercano y claro.
 

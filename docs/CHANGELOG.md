@@ -4,6 +4,35 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+### F8 Recordatorios por Telegram
+
+Al abrir tu base por primera vez con esta versión:
+- la app hace la copia `antes-de-migrar`;
+- crea las tablas de recordatorios con tres recordatorios de ejemplo, que puedes editar o borrar.
+
+Tus cifras de Finanzas no cambian.
+
+- **Recordatorios en el móvil** con un bot de Telegram que creas tú con @BotFather. Se configuran en *Ajustes y datos → Recordatorios*:
+  - Pegas el token del bot (se guarda en el `.env` de tu carpeta de datos, nunca en la base) y pulsas **Vincular**. Después envías al bot el código que te da la app.
+  - **Enviar mensaje de prueba** comprueba que llega.
+- **Tres recordatorios de partida**:
+  - *Transferencia a Inversiones*: desde el día 8 a las 10:00, y cada día hasta que pulses «Hecho».
+  - *Plan de inversión*: desde el día 15 a las 10:00, y cada día hasta que pulses «Hecho».
+  - *Verificación semanal*: los domingos a las 18:00.
+- **Cada recordatorio es editable**: nombre, texto, mensual (a partir del día X, repitiendo a diario hasta «Hecho» o fin de mes) o semanal, hora y si está activo. Los mensuales pueden **no avisar si la transferencia ya está apuntada** ese mes: eliges la transferencia recurrente y la app comprueba si ya tiene su movimiento.
+- **Botones en el mensaje**:
+  - «Leído» calla el aviso hasta el día siguiente.
+  - «Hecho» lo cierra hasta el próximo mes o semana.
+  - «Recordar mañana» lo pospone un día.
+
+  Nada de lo que pulsas en el móvil cambia tus datos financieros.
+- **Si el PC estaba apagado** a la hora del aviso, se envía al encender, marcado «(atrasado)», siempre que siga dentro de su mes o de su semana. Si el PC pasa más de una semana apagado, el aviso semanal de esa semana se pierde.
+- **Privacidad**:
+  - Telegram puede leer los mensajes, así que solo se envía el texto que escribes tú, sin importes, saldos ni datos de la base. La pantalla te lo recuerda junto al texto.
+  - La app solo habla con `api.telegram.org` y atiende únicamente a tu chat.
+- **Segundo plano**: puedes hacer que la app siga en la **bandeja** al cerrar la ventana, para que los avisos sigan saliendo, y que se **abra al iniciar Windows** sin ventana. Al vincular Telegram, la bandeja se activa sola si no habías tocado antes ese ajuste.
+- **Historial** con los últimos envíos y su estado.
+
 ## 1.0.1 (12/12/2026)
 
 ### Sugerencias de movimientos: separadas por tipo

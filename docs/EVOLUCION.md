@@ -215,6 +215,55 @@ Añadir un módulo nuevo = crear su carpeta y registrarlo. El núcleo no conoce 
   - Que la carrera cuente también los ejercicios de cardio de otras sesiones.
   - Hevy deja los ejercicios de natación sin categoría: hay que clasificarlos en Ejercicios para que salgan por estilo.
 
+### 3.10 Cómo quedó tras F8 (decisiones de implementación)
+
+- **Decisiones de Michael (14/12/2026)**:
+  - F8 se hace antes del cambio de nombre.
+  - El canal es un bot de Telegram, con mensajes genéricos que escribe él: sin importes, saldos ni datos de la base.
+  - La transferencia a Inversiones se recuerda desde el día 8 y repite a diario hasta que se marca «Hecho».
+  - No se avisa si la regla recurrente de transferencia elegida ya está cubierta ese mes.
+  - La verificación semanal es el domingo a las 18:00.
+  - Con el PC apagado, el aviso se envía al encender, marcado «(atrasado)».
+  - Los botones son Leído, Hecho y Recordar mañana. **No hay «Aprobar»**: nada que llegue desde el móvil toca datos financieros.
+- **Regla 8 ampliada**: `src/main/core/reminders/telegram.ts` es el único sitio, además de `ollama.ts`, con red. Usa una URL base fija (`https://api.telegram.org`), `redirect: 'error'` y tiempos de espera. El token solo va en la ruta y pasa por `redact` en todos los errores. `reglas.test.ts` lo comprueba, con un control positivo.
+- **Contrato** (etapa 0): `src/shared/core/reminders-types.ts` (recordatorios, eventos, estados, ajustes de Telegram y de segundo plano, esquemas Zod e IPC `core:recordatorios.*`, `core:telegram.*` y `core:background.*`).
+- **Lógica pura**: `src/shared/core/reminders/schedule.ts` (`dueReminders` → `SEND`/`SKIP`, periodos `YYYY-MM` y semana ISO `YYYY-Www`, hora del equipo).
+  - Mensual: desde `fromDay` y la hora fijada, como mucho un envío al día mientras el evento no esté `DONE`. `READ` calla solo ese día y `SNOOZED` hasta `snoozeUntil`.
+  - Semanal: el día y la hora. Si se pasó, sale atrasado mientras dure la semana, excepto el día del siguiente aviso: ese día solo sale el nuevo, a su hora, para que nunca haya dos envíos el mismo día.
+  - Recordatorio creado después de su momento:
+    - el mensual empieza en la siguiente hora programada tras crearlo y repite hasta fin de mes;
+    - el semanal empieza en la semana siguiente.
+- **Datos**: migración del núcleo **1005** con `core_reminders` y `core_reminder_events` (UNIQUE `reminder_id + period_key`, borrado en cascada).
+  - El paso de datos crea tres recordatorios iniciales con ids fijos: `rec-transferencia` (día 8, 10:00), `rec-plan-inversion` (día 15, 10:00) y `rec-verificacion` (domingo, 18:00).
+  - Los ajustes van en `core_settings` sin migración: `telegram.enabled`, `telegram.chatId`, `telegram.updateOffset`, `app.tray` y `app.openAtLogin`.
+  - `telegram.updateOffset` guarda `{ bot, offset }`, donde `bot` es el número del token anterior a «:», que no es secreto. Sirve para que, tras reiniciar, no se vuelva a aplicar una pulsación ya atendida. Solo se escribe cuando avanza y no deja auditoría.
+  - Todo se escribe por la cola, y la auditoría no guarda el texto de los mensajes.
+- **Comprobaciones de módulo**: `AppModule.reminderChecks` (nombres `<módulo>.<id>`, validados en el registro), sin que el núcleo importe Finanzas.
+  - Finanzas registra `finanzas.recurrenteCubierta` en `src/main/modules/finanzas/reminderChecks.ts`. Solo lee y usa el mismo `matchOccurrences` de Recurrentes.
+  - Un periodo está cubierto si todas sus fechas previstas tienen movimiento emparejado, o si algún movimiento emparejado cae dentro del periodo.
+  - Una regla inactiva o borrada no cubre nada, así que se avisa igual.
+- **Bot** (`src/main/core/reminders/bot.ts`):
+  - El token está en `<carpeta de datos>/.env` como `TELEGRAM_BOT_TOKEN`, con un lector y escritor mínimos en `src/main/core/envFile.ts` que conservan el resto de claves. A la interfaz solo llegan sus 4 últimos caracteres.
+  - Para vincular, Ajustes genera un código de 6 caracteres que vale 10 minutos y solo vive en memoria. Se envía `/start CÓDIGO` desde un chat privado.
+  - Se ignora todo lo que venga de otro chat. Mientras hay token, la app lee las novedades con long polling y, si falla, espera de 5 a 60 s antes de reintentar. Nunca corren dos bucles a la vez: Telegram respondería con 409.
+- **Programador** (`src/main/core/reminders/scheduler.ts`): evalúa al arrancar, cada minuto y al volver de suspensión (`powerMonitor`), sin solapar vueltas.
+  - Antes de enviar crea el evento del periodo, para que los botones funcionen aunque se pierda la respuesta, y solo apunta el envío si Telegram responde bien.
+  - Tras un fallo, ese recordatorio espera 15, 30 y luego 60 minutos antes de volver a intentarlo.
+  - Al cerrar, cancela el envío en curso.
+  - En desarrollo, `RECORDATORIOS_AHORA=2026-12-08T10:00` adelanta el reloj solo para el programador.
+- **Segundo plano** (`src/main/index.ts`):
+  - Con la bandeja activada (se activa sola al vincular, si nunca se había tocado), cerrar la ventana deja la app en la bandeja con «Abrir» y «Salir». «Salir» pasa por el `before-quit` de siempre, que espera a la cola.
+  - «Abrir al iniciar Windows» usa `setLoginItemSettings` con `--oculta` y solo se aplica en la app instalada.
+- **Interfaz**: Ajustes › Recordatorios (`src/renderer/src/core/ajustes/Recordatorios.tsx`) tiene:
+  - la conexión: token oculto, vincular, mensaje de prueba, desconectar y activar o desactivar los envíos;
+  - la lista editable de recordatorios, con el aviso de que Telegram puede leer el texto;
+  - el historial de envíos;
+  - los ajustes de bandeja y arranque con Windows.
+- **Dorado**: sin cambios. F8 no toca la lógica financiera.
+- **Pendiente**:
+  - La prueba real de Michael con su bot: vincular, mensaje de prueba, los tres botones y la bandeja.
+  - Si un mensaje llega pero se pierde la respuesta de Telegram, el siguiente intento puede repetirlo. Se acepta porque los botones del primero siguen funcionando.
+
 ## 4. Modelo de datos de Entreno
 
 La exportación de Hevy tiene una fila por serie con estas columnas: `title`, `start_time`, `end_time`, `description`, `exercise_title`, `superset_id`, `exercise_notes`, `set_index`, `set_type`, `weight_kg`, `reps`, `distance_km`, `duration_seconds`, `rpe`.
@@ -348,8 +397,8 @@ Cada fase es una rama y un PR. Versiones internas 0.6 → 0.9; la 1.0.0 cierra l
 | F5 Gráficos y panel de vida | Constructor de gráficos, paneles editables, inicio | motor-graficos, interfaz | Michael crea y guarda sus propios gráficos |
 | F6 IA local | `LlmProvider`, Ollama, herramientas, propuestas con confirmación, sugerencias. Eliminar `src/mcp/` y su script | ia-local | Funciona con Ollama encendido y la app no falla con Ollama apagado |
 | F7 Cierre | Prueba de extremo a extremo, revisión completa, README, 1.0.0 | tests, revisor | Michael da el visto bueno y pide publicar |
+| F8 Recordatorios | Recordatorios en el móvil por un bot de Telegram (transferencia a Inversiones, plan de inversión, verificación semanal), con botones Leído / Hecho / Recordar mañana, bandeja y arranque con Windows. Se adelantó al cambio de nombre (decisión de Michael, 14/12/2026). Ver §3.10 | arquitecto-datos, interfaz | Michael recibe los recordatorios en el móvil y los botones funcionan |
 | Parche 1.0.x | Cambio de nombre siguiendo `docs/NOMBRE_APP.md` | registro-nombre | Datos migrados y app actualizada sin perder nada |
-| Fase futura | Alertas y recordatorios en el móvil, con respuestas (p. ej. «añadir saldo a Trade Republic»). Necesita un canal externo, lo que choca con «todo en local»: el canal y qué datos salen del equipo se deciden en su propio plan (decisión de Michael, 06/12/2026) | por decidir | Después de la 1.0 y del cambio de nombre |
 
 ## 11. Equipo de agentes
 
@@ -374,11 +423,12 @@ La sesión principal (orquestador) va con **Opus 5.5** (desde F2; en F0 y F1 fue
 
 - Clasificar en Ejercicios los ejercicios de natación que vengan de Hevy (categoría Natación) y, si su ejercicio de running está como «Peso y reps», cambiarlo a «Distancia y tiempo».
 
-## 13. Estado (07/12/2026)
+## 13. Estado (19/12/2026)
 
-- **Hechas**: F0 a F7 en `main`. Versión **1.0.0** preparada en la rama `version/1.0.0`; falta que Michael haga el merge y pulse «Run workflow». Con ella se cierra la evolución.
+- **Publicadas**: 1.0.0 (07/12/2026) y 1.0.1 (12/12/2026).
+- **F8 Recordatorios**: terminada en la rama `evolucion/f8-recordatorios`. Falta que Michael la pruebe con su bot y haga el merge.
 - **Siguiente**:
+  - Versión con F8, cuando Michael la pida.
   - Parche de eficacia del asistente (pendientes de `docs/PROBLEMAS.md`, batería del 07/12/2026).
   - Parche de cambio de nombre (`docs/NOMBRE_APP.md`).
-  - Más adelante, la fase de alertas en el móvil (§10).
-- **Qué queda abierto**: los pendientes de §3.9 y `docs/PROBLEMAS.md`.
+- **Qué queda abierto**: los pendientes de §3.9 y §3.10 y los de `docs/PROBLEMAS.md`.

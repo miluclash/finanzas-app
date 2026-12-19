@@ -117,6 +117,25 @@ Un modelo de IA que funciona en tu equipo con [Ollama](https://ollama.com). La a
    - si quieres que razone antes de responder;
    - cuánto tiempo sigue el modelo cargado tras responder.
 
+### Recordatorios en el móvil (Telegram)
+
+La app te avisa en Telegram de lo que no quieres olvidar: la transferencia a Inversiones, el plan de inversión del mes o la verificación semanal de saldos.
+
+- Cada recordatorio es mensual (a partir de un día, y repite a diario hasta que lo marcas como hecho) o semanal, a la hora que elijas.
+- Los mensajes llevan los botones **Leído**, **Hecho** y **Recordar mañana**. Nada de lo que pulsas en el móvil toca tus datos financieros.
+- Un recordatorio mensual puede no avisar si la transferencia recurrente que elijas ya está apuntada ese mes.
+- Si el PC estaba apagado a la hora del aviso, se envía al encenderlo, marcado «(atrasado)», siempre que siga dentro de su mes o de su semana.
+- Para que los avisos salgan con la ventana cerrada, activa la bandeja y, si quieres, que la app se abra al iniciar Windows.
+
+**Privacidad.** Telegram puede leer los mensajes de los bots, así que la app solo envía el texto que escribes tú, sin importes ni datos de la base. No pongas datos personales en ese texto.
+
+**Cómo ponerlo en marcha:**
+
+1. En Telegram, abre una conversación con **@BotFather**, envía `/newbot` y sigue los pasos (nombre y usuario del bot). Te dará un **token**.
+2. En *Ajustes y datos → Recordatorios*, pega el token y guárdalo. Se guarda en el archivo `.env` de tu carpeta de datos, no en la base ni en el repositorio.
+3. Pulsa **Vincular** y envía a tu bot el mensaje `/start CÓDIGO` con el código que te muestra la app (vale 10 minutos).
+4. Pulsa **Enviar mensaje de prueba** para comprobar que llega.
+
 ## Importar de Hevy
 
 1. En la app Hevy: **Perfil → Ajustes → Export & Import Data → Export Workouts**. Guarda el archivo (CSV, TSV o XLSX).
@@ -131,6 +150,7 @@ Puedes importar el mismo archivo, o uno más nuevo, tantas veces como quieras: l
 |---|---|
 | Base de datos | `%APPDATA%\Finanzas\finanzas.sqlite` |
 | Copias automáticas | `%APPDATA%\Finanzas\backups\` (una al día al abrir la app y otra antes de cada migración o actualización) |
+| Token del bot de Telegram | `%APPDATA%\Finanzas\.env` (`TELEGRAM_BOT_TOKEN`); no va en la base ni en las copias |
 
 - **Copias de seguridad**: en *Ajustes y datos → Datos y copias* puedes:
   - crear una copia;
@@ -142,7 +162,7 @@ Puedes importar el mismo archivo, o uno más nuevo, tantas veces como quieras: l
 - **Privacidad**:
   - el repositorio es público y solo contiene código, nada de datos reales;
   - `.gitignore` excluye `*.sqlite`, `FINANCIAL_MASTER*.xlsx`, las exportaciones de Hevy y `.env`;
-  - la única conexión de red de la app es la de Ollama en `localhost` (más la comprobación de actualizaciones en GitHub).
+  - las conexiones de red de la app son Ollama en `localhost`, `api.telegram.org` (solo si activas los recordatorios) y la comprobación de actualizaciones en GitHub.
 
 ## Atajos de teclado
 
@@ -201,11 +221,10 @@ Reglas que no se rompen (detalle en [`CLAUDE.md`](CLAUDE.md)):
 - El dinero va en céntimos enteros.
 - Las migraciones solo van hacia delante, con copia automática antes de aplicarlas.
 - Las tablas nuevas llevan prefijo: `trn_` (entreno), `core_` (núcleo) o `fin_` (lo nuevo de finanzas).
-- La IA es solo local: el único `fetch` del proceso principal está en `src/main/core/ai/ollama.ts`.
+- La IA es solo local: los únicos `fetch` del proceso principal están en `src/main/core/ai/ollama.ts` (Ollama en este equipo) y en `src/main/core/reminders/telegram.ts` (solo `api.telegram.org`, para los recordatorios).
 
 ## Fuera de alcance por ahora
 
 - Cotizaciones automáticas: los precios se introducen a mano.
-- Alertas y recordatorios en el móvil: tendrán su propia fase.
 - Peso corporal y nutrición: quizá un módulo propio en el futuro.
 - Firma de código del instalador: requiere un certificado de pago.
