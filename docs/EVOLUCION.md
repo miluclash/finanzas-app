@@ -260,8 +260,8 @@ Añadir un módulo nuevo = crear su carpeta y registrarlo. El núcleo no conoce 
   - el historial de envíos;
   - los ajustes de bandeja y arranque con Windows.
 - **Dorado**: sin cambios. F8 no toca la lógica financiera.
+- **Prueba real**: Michael probó el bot en Windows el 21/12/2026 y funciona.
 - **Pendiente**:
-  - La prueba real de Michael con su bot: vincular, mensaje de prueba, los tres botones y la bandeja.
   - Si un mensaje llega pero se pierde la respuesta de Telegram, el siguiente intento puede repetirlo. Se acepta porque los botones del primero siguen funcionando.
 
 ## 4. Modelo de datos de Entreno
@@ -423,12 +423,11 @@ La sesión principal (orquestador) va con **Opus 5.5** (desde F2; en F0 y F1 fue
 
 - Clasificar en Ejercicios los ejercicios de natación que vengan de Hevy (categoría Natación) y, si su ejercicio de running está como «Peso y reps», cambiarlo a «Distancia y tiempo».
 
-## 13. Estado (19/12/2026)
+## 13. Estado (21/12/2026)
 
 - **Publicadas**: 1.0.0 (07/12/2026) y 1.0.1 (12/12/2026).
-- **F8 Recordatorios**: terminada en la rama `evolucion/f8-recordatorios`. Falta que Michael la pruebe con su bot y haga el merge.
+- **F8 Recordatorios**: en `main` (PR #20) y probada por Michael. Versión **1.1.0** preparada en la rama `version/1.1.0`; falta que Michael haga el merge y pulse «Run workflow».
 - **Siguiente**:
-  - Versión con F8, cuando Michael la pida.
   - Parche de eficacia del asistente (pendientes de `docs/PROBLEMAS.md`, batería del 07/12/2026).
   - Parche de cambio de nombre (`docs/NOMBRE_APP.md`).
 - **Qué queda abierto**: los pendientes de §3.9 y §3.10 y los de `docs/PROBLEMAS.md`.

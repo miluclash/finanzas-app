@@ -4,6 +4,8 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+## 1.1.0 (21/12/2026)
+
 ### F8 Recordatorios por Telegram
 
 Al abrir tu base por primera vez con esta versión:
