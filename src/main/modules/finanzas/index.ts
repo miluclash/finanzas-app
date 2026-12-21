@@ -6,6 +6,7 @@ import { createFinanzasHandlers, isEmpty } from './handlers'
 import { MIGRATIONS } from './migrations'
 import { FINANZAS_METRICS, finanzasMetricOptions } from './metrics'
 import { AppState, registerFinanzasModule } from './appState'
+import { FINANZAS_REMINDER_CHECKS } from './reminderChecks'
 import { seedIfEmpty } from './store'
 import { finanzasSuggestions } from './suggestions'
 
@@ -18,6 +19,7 @@ export const finanzasModule = defineModule({
   metricOptions: (ctx, kind) => finanzasMetricOptions(ctx, kind),
   aiTools: FINANZAS_AI_TOOLS,
   suggestions: (ctx) => finanzasSuggestions(ctx),
+  reminderChecks: FINANZAS_REMINDER_CHECKS,
   seed: (db) => {
     seedIfEmpty(db)
   },

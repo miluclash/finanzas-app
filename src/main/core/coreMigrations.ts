@@ -10,7 +10,55 @@
 //      mensajes del asistente las llevan, y solo los de herramienta llevan `tool_call_id`/`tool_name`.
 // 1004 `core_settings`: ajustes del núcleo, clave/valor. `value` es JSON en texto (`true`,
 //      `"qwen3:8b"`…); hoy solo las claves `ai.*` del asistente.
+// 1005 `core_reminders` y `core_reminder_events`: recordatorios por Telegram (F8). Un recordatorio es
+//      mensual (`from_day`) o semanal (`weekday`, 1 = lunes … 7 = domingo), con hora local y una
+//      comprobación opcional de un módulo (`check_provider` + `check_params` JSON). Un evento por
+//      recordatorio y periodo (`YYYY-MM` o semana ISO `YYYY-Www`, UNIQUE), que se borra con su
+//      recordatorio. El paso de datos añade los tres recordatorios iniciales (editables y borrables).
+//      Los ajustes `telegram.*` y `app.*` van en `core_settings` sin migración.
+import type { Db } from './db'
 import type { Migration } from './migrations'
+
+/** Recordatorios iniciales de la migración 1005 (ids fijos para reconocerlos). */
+export const INITIAL_REMINDERS = [
+  {
+    id: 'rec-transferencia',
+    title: 'Transferencia a Inversiones',
+    message: 'Recuerda hacer la transferencia del salario a Inversiones',
+    kind: 'MONTHLY',
+    fromDay: 8,
+    weekday: null,
+    hour: 10
+  },
+  {
+    id: 'rec-plan-inversion',
+    title: 'Plan de inversión',
+    message: 'Recuerda revisar y crear el plan de inversión del mes',
+    kind: 'MONTHLY',
+    fromDay: 15,
+    weekday: null,
+    hour: 10
+  },
+  {
+    id: 'rec-verificacion',
+    title: 'Verificación semanal',
+    message: 'Recuerda hacer la verificación de saldos de las cuentas de Finanzas',
+    kind: 'WEEKLY',
+    fromDay: null,
+    weekday: 7,
+    hour: 18
+  }
+] as const
+
+function insertInitialReminders(db: Db): void {
+  const ts = new Date().toISOString()
+  for (const r of INITIAL_REMINDERS)
+    db.run(
+      `INSERT INTO core_reminders (id, title, message, kind, from_day, weekday, hour, minute, check_provider, check_params, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, 1, ?, ?)`,
+      [r.id, r.title, r.message, r.kind, r.fromDay, r.weekday, r.hour, ts, ts]
+    )
+}
 
 export const CORE_MIGRATIONS: readonly Migration[] = [
   {
@@ -72,5 +120,43 @@ export const CORE_MIGRATIONS: readonly Migration[] = [
       value TEXT NOT NULL CHECK (json_valid(value)),
       updated_at TEXT NOT NULL
     );`
+  },
+  {
+    version: 1005,
+    name: 'core_reminders y core_reminder_events',
+    up: `CREATE TABLE core_reminders (
+      id TEXT PRIMARY KEY CHECK (length(id) > 0),
+      title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 60),
+      message TEXT NOT NULL CHECK (length(trim(message)) BETWEEN 1 AND 300),
+      kind TEXT NOT NULL CHECK (kind IN ('MONTHLY', 'WEEKLY')),
+      from_day INTEGER CHECK (from_day BETWEEN 1 AND 28),
+      weekday INTEGER CHECK (weekday BETWEEN 1 AND 7),
+      hour INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23),
+      minute INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 59),
+      check_provider TEXT CHECK (check_provider IS NULL OR length(check_provider) > 0),
+      check_params TEXT CHECK (check_params IS NULL OR (json_valid(check_params) AND json_type(check_params) = 'object')),
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      CHECK ((kind = 'MONTHLY' AND from_day IS NOT NULL AND weekday IS NULL) OR (kind = 'WEEKLY' AND weekday IS NOT NULL AND from_day IS NULL)),
+      CHECK ((check_provider IS NULL) = (check_params IS NULL))
+    );
+    CREATE TABLE core_reminder_events (
+      id TEXT PRIMARY KEY CHECK (length(id) > 0),
+      reminder_id TEXT NOT NULL REFERENCES core_reminders (id) ON DELETE CASCADE,
+      period_key TEXT NOT NULL CHECK (
+        period_key GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]' OR period_key GLOB '[0-9][0-9][0-9][0-9]-W[0-5][0-9]'
+      ),
+      state TEXT NOT NULL CHECK (state IN ('SENT', 'READ', 'DONE', 'SNOOZED', 'SKIPPED')),
+      send_count INTEGER NOT NULL DEFAULT 0 CHECK (send_count >= 0),
+      last_sent_date TEXT CHECK (last_sent_date IS NULL OR last_sent_date GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'),
+      snooze_until TEXT CHECK (snooze_until IS NULL OR snooze_until GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'),
+      telegram_message_id INTEGER,
+      updated_at TEXT NOT NULL,
+      UNIQUE (reminder_id, period_key),
+      CHECK (state <> 'SNOOZED' OR snooze_until IS NOT NULL)
+    );
+    CREATE INDEX core_reminder_events_updated ON core_reminder_events (updated_at);`,
+    data: insertInitialReminders
   }
 ]

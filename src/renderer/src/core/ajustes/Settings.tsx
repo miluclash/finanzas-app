@@ -33,6 +33,7 @@ import type { ImportPreview } from '../../../../main/modules/finanzas/importExce
 import { AjustesEntreno } from '../../modules/entreno/AjustesEntreno'
 import { Apariencia } from './Apariencia'
 import { AjustesAsistente } from './AjustesAsistente'
+import { AjustesRecordatorios } from './Recordatorios'
 
 /* ======================= Estructura: navegación interna y secciones ======================= */
 const ANCLAS = [
@@ -44,6 +45,7 @@ const ANCLAS = [
   ['entreno', 'Entreno'],
   ['datos', 'Datos y copias'],
   ['asistente', 'Asistente'],
+  ['recordatorios', 'Recordatorios'],
   ['registro', 'Registro de cambios']
 ] as const
 
@@ -124,7 +126,10 @@ export function SettingsPage() {
           <Bloque id="asistente" titulo="Asistente" texto="Un modelo de IA que funciona en tu equipo con Ollama. Lee tus datos, te responde y propone cambios que solo se aplican cuando los confirmas. Nada sale de tu equipo.">
             <AjustesAsistente />
           </Bloque>
-          <Bloque id="registro" titulo="Registro de cambios" texto="Lo último que ha cambiado en tus datos: altas, cambios, borrados, importaciones y restauraciones.">
+          <Bloque id="recordatorios" titulo="Recordatorios" texto="Avisos en tu móvil, por un bot de Telegram tuyo: la aportación mensual a tu inversión, la verificación semanal… Tú escribes el texto y decides cuándo salta.">
+            <AjustesRecordatorios />
+          </Bloque>
+          <Bloque id="registro"titulo="Registro de cambios" texto="Lo último que ha cambiado en tus datos: altas, cambios, borrados, importaciones y restauraciones.">
             <AuditLog />
           </Bloque>
         </div>

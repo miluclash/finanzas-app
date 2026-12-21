@@ -28,6 +28,8 @@ afterEach(() => {
 
 const now = '2026-11-20T10:00:00.000Z'
 const NUEVAS = ['core_ai_messages', 'core_ai_threads', 'core_settings']
+/** Tablas de migraciones posteriores (F8), que también aparecen al migrar y no cuentan en el volcado. */
+const POSTERIORES = ['core_reminder_events', 'core_reminders']
 const tablas = (db: Db) =>
   db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map((r) => r.name)
 const versiones = (db: Db) => db.all<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version').map((r) => r.version)
@@ -35,7 +37,7 @@ const versiones = (db: Db) => db.all<{ version: number }>('SELECT version FROM s
 /** Contenido de todas las tablas salvo schema_migrations y las nuevas de F6. */
 function volcado(db: Db): Record<string, unknown[]> {
   const out: Record<string, unknown[]> = {}
-  for (const t of tablas(db)) if (t !== 'schema_migrations' && !NUEVAS.includes(t)) out[t] = db.all(`SELECT * FROM "${t}" ORDER BY rowid`)
+  for (const t of tablas(db)) if (t !== 'schema_migrations' && !NUEVAS.includes(t) && !POSTERIORES.includes(t)) out[t] = db.all(`SELECT * FROM "${t}" ORDER BY rowid`)
   return out
 }
 

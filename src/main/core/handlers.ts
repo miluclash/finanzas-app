@@ -5,6 +5,10 @@
 //
 // Asistente (`core:ai.*`, F6): las firmas son exactamente las de `AiHandlers` del contrato. Las
 // respuestas llegan por eventos (`ai:event`) con `opts.aiEmit`, que conecta la raíz de la app.
+//
+// Recordatorios (`core:recordatorios.*`, `core:telegram.*`, `core:background.*`, F8): las firmas son
+// las de `RemindersHandlers`. El servicio (bot y programador) no arranca aquí: la app lo recibe con
+// `opts.onReminders` y lo arranca después de los pasos de arranque de los módulos.
 import type { AiEvent, AiHandlers, AiSettings, AiSettingsPatch, AiAcceptInput, AiSendInput, LlmProvider } from '@shared/core/ai-types'
 import type { ChartInput, ChartSpec, DashboardCard, DashboardId, MetricOptionKind, MetricQuery } from '@shared/core/metrics-types'
 import { Assistant, collectSuggestions } from './ai/assistant'
@@ -19,6 +23,7 @@ import { UserError } from './errors'
 import { createCoreMetrics } from './metrics'
 import { schemaVersion } from './migrations'
 import { checkAiTools } from './registry'
+import { RemindersService, type RemindersOptions } from './reminders/service'
 
 /** Diálogos nativos y acciones del sistema (en tests se sustituyen por unos falsos). */
 export interface DialogProvider {
@@ -36,6 +41,10 @@ export interface CoreHandlerOptions {
   aiProvider?: (settings: AiSettings) => LlmProvider
   /** Recibe el asistente creado (la app lo usa para cancelar las respuestas al cerrar). */
   onAssistant?: (assistant: Assistant<CoreContext>) => void
+  /** Token, reloj y aviso de cambios de bandeja de los recordatorios (por defecto, token en memoria). */
+  reminders?: RemindersOptions
+  /** Recibe el servicio de recordatorios creado (la app lo arranca y lo para). */
+  onReminders?: (service: RemindersService) => void
 }
 
 /** Asistente del núcleo: herramientas `core_*` y las de los módulos del registro, sugerencias de todos. */
@@ -61,6 +70,8 @@ export function createCoreHandlers(ctx: CoreContext, dialogs: DialogProvider, ap
   opts.onAssistant?.(assistant)
   const aiStore = createAiStore(ctx)
   const aiSettings = createAiSettingsStore(ctx)
+  const reminders = new RemindersService(ctx, opts.reminders)
+  opts.onReminders?.(reminders)
   const ai = {
     'ai.status': () => assistant.status(),
     'ai.settings.get': () => aiSettings.get(),
@@ -85,6 +96,7 @@ export function createCoreHandlers(ctx: CoreContext, dialogs: DialogProvider, ap
   } satisfies AiHandlers
   return {
     ...ai,
+    ...reminders.handlers(),
     'app.info': () => ({
       version: appVersion,
       dbPath: ctx.paths.dbPath,
