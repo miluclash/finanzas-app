@@ -94,9 +94,11 @@ function round(n: number | null | undefined, digits = 1): number | null {
 
 const exercise = (db: Db, q: string | number): Exercise => {
   const list = exercises.listExercises(db)
-  const found = matchExercises(list, q)
-  // Sin candidatos o con varios, el error de siempre con las opciones (solo las parecidas, si las hay).
-  return found.length === 1 ? found[0] : resolveByName(found.length ? found : list, q, (e) => e.id, (e) => (found.length ? `${e.title}` : e.title), 'el ejercicio')
+  const found = matchExercises(list, q, 'strict')
+  if (found.length === 1) return found[0]
+  // Si no está claro cuál es, el error de siempre con las opciones (primero las parecidas).
+  const similar = matchExercises(list, q)
+  return resolveByName(similar.length ? similar : list, q, (e) => e.id, (e) => e.title, 'el ejercicio')
 }
 const routine = (db: Db, q: string | number): Routine => resolveByName(routines.listRoutines(db), q, (r) => r.id, (r) => r.name, 'el tipo de entreno')
 const group = (db: Db, q: string | number): MuscleGroup => resolveByName(catalog.listMuscleGroups(db), q, (g) => g.id, (g) => g.name, 'el grupo muscular')
@@ -466,8 +468,8 @@ const readTools: AiToolDef[] = [
     args: z.object({ ejercicio: ref.optional() }).strict(),
     run: (ctx, a) => {
       const service = metricsServiceFor(ctx)
-      const matches = a.ejercicio === undefined ? null : matchExercises(exercises.listExercises(ctx.db), a.ejercicio).slice(0, 5)
-      const ids = matches?.length ? matches.map((e) => e.id) : a.ejercicio === undefined ? null : [exercise(ctx.db, a.ejercicio).id]
+      const matches = a.ejercicio === undefined ? null : matchExercises(exercises.listExercises(ctx.db), a.ejercicio)
+      const ids = matches?.length ? matches.slice(0, 5).map((e) => e.id) : a.ejercicio === undefined ? null : [exercise(ctx.db, a.ejercicio).id]
       const l = limited(ids ? ids.flatMap((id) => service.records(id)) : service.records(null), 40)
       return {
         ejercicios: l.items.map((e) => ({
@@ -480,6 +482,7 @@ const readTools: AiToolDef[] = [
             fecha: r.date
           }))
         })),
+        ...(matches && matches.length > 5 ? { parecidosSinMostrar: matches.slice(5).map((e) => e.title) } : {}),
         total: l.total
       }
     }
@@ -494,7 +497,7 @@ const readTools: AiToolDef[] = [
     run: (ctx, a) => {
       const groups = new Map(catalog.listMuscleGroups(ctx.db).map((g) => [g.id, g.name]))
       const all = exercises.listExercises(ctx.db)
-      const list = a.texto ? matchExercises(all, a.texto, true) : all
+      const list = a.texto ? matchExercises(all, a.texto, 'all') : all
       const l = limited(list, 100)
       return {
         ejercicios: l.items.map((e) => ({

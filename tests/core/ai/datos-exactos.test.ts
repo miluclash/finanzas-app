@@ -5,7 +5,8 @@ import { Assistant, systemPrompt, withoutFooter, type DataAsOf } from '../../../
 import { fitResult, isIncomplete } from '../../../src/main/core/ai/fitResult'
 import { asksBothModules, ordersChange, wantsChange } from '../../../src/main/core/ai/toolFilter'
 import { collectFacts, fixWeekdays, unverified } from '../../../src/main/core/ai/verify'
-import type { AiToolDef } from '../../../src/shared/core/ai-types'
+import { LlmError } from '../../../src/main/core/ai/llmError'
+import type { AiToolDef, LlmChunk } from '../../../src/shared/core/ai-types'
 import { FakeProvider, MemorySettings, MemoryStore, calls, eventLog, text, type Script } from './fakes'
 
 const HOY = '2026-11-25'
@@ -24,6 +25,7 @@ describe('comprobación de cifras y fechas', () => {
     'Son 14 sesiones.',
     'El 19-10 y el lunes 19-10-2026.',
     'El último fue el 19.',
+    'El domingo 18 a las 13:23.',
     'El lunes 19 y del 18 al 19 de octubre.',
     'Hoy es 25/11/2026 y ayer fue 24 de noviembre.',
     '1. Uno\n2. Otro\n11. Las 2 cuentas'
@@ -49,6 +51,16 @@ describe('comprobación de cifras y fechas', () => {
     expect(fixWeekdays('El lunes 3 de marzo.', f)).toBe('El lunes 3 de marzo.')
   })
 
+  it('una hora o una cantidad tras el día de la semana no es un día del mes', () => {
+    const f = collectFacts(['{"a":"2026-11-18","b":"2026-11-20","hora":"18:30","min":20}'], [], '', HOY)
+    for (const t of ['Torso el jueves 18:30.', 'Lunes 20 minutos.', 'El lunes 20 kg.']) expect(fixWeekdays(t, f)).toBe(t)
+    expect(unverified('Torso el jueves 18:30.', f)).toEqual([])
+  })
+
+  it('una fecha cercana no vale solo por ser cercana', () => {
+    expect(revisar('Fue el 22/11/2026.', { ultimo: '2026-11-19' })).toEqual(['22/11/2026'])
+  })
+
   it('la pregunta también respalda; los ids no', () => {
     expect(revisar('Apunto 47 €.', {}, 'Apunta 47 € de gasolina')).toEqual([])
     expect(revisar('Son 321 €.', { id: 321 })).toEqual(['321 €'])
@@ -72,6 +84,16 @@ describe('resultados que no caben', () => {
     expect(b.puntos[0].mes).toBe('2090-01')
   })
 
+  it('dos listas con el mismo nombre se cuentan por separado; una lista de uno se recorta por dentro', () => {
+    const xs = lista(60, true)
+    const o = JSON.parse(fitResult(JSON.stringify({ a: { datos: xs }, b: { datos: xs.slice(0, 40) } }), 700)) as { incompleto: string }
+    expect(o.incompleto).toMatch(/de 60 en «a\.datos»/)
+    expect(o.incompleto).toMatch(/de 40 en «b\.datos»/)
+    const uno = JSON.parse(fitResult(JSON.stringify({ ejercicios: [{ nombre: 'x', series: xs }] }), 700)) as { incompleto: string; ejercicios: unknown[] }
+    expect(uno.ejercicios).toHaveLength(1)
+    expect(uno.incompleto).toContain('de 60 en «ejercicios.series»')
+  })
+
   it('si cabe no se toca; recortar dos veces conserva el aviso', () => {
     expect(fitResult('{"a":1}', 100)).toBe('{"a":1}')
     expect(isIncomplete('{"a":1}')).toBe(false)
@@ -83,11 +105,11 @@ describe('resultados que no caben', () => {
 
 describe('qué pide la pregunta', () => {
   it('cambios y órdenes', () => {
-    for (const q of ['Apunta un gasto de 3 €', 'Mueve la sesión de mañana al sábado', 'Hazme un gráfico', 'Sí, adelante', '¿Puedes cambiar la categoría?']) expect(wantsChange(q), q).toBe(true)
-    for (const q of ['¿Cuánto gasté la semana pasada?', '¿Cuál es mi récord en press banca?', '¿Qué me toca hoy?', '¿Qué saldo tengo?']) expect(wantsChange(q), q).toBe(false)
+    for (const q of ['Apunta un gasto de 3 €', 'Mueve la sesión de mañana al sábado', 'Hazme un gráfico', 'Sí, adelante', '¿Puedes cambiar la categoría?', 'Establece un presupuesto de 200 €', 'Gasté 12 € en el súper ayer', 'Aplaza la sesión de mañana al sábado', 'Asigna la categoría Ocio', 'Quiero un objetivo de 100 kg']) expect(wantsChange(q), q).toBe(true)
+    for (const q of ['¿Cuánto gasté la semana pasada?', '¿Cuál es mi récord en press banca?', '¿Qué me toca hoy?', '¿Qué saldo tengo?', 'Dime cuánto gasté en noviembre']) expect(wantsChange(q), q).toBe(false)
     expect(ordersChange('Mueve la sesión de mañana al sábado')).toBe(true)
     expect(ordersChange('Por favor, apúntame un café')).toBe(true)
-    expect(ordersChange('¿Cuánto ha cambiado mi patrimonio?')).toBe(false)
+    for (const q of ['¿Cuánto ha cambiado mi patrimonio?', '¿Sube mi volumen?', '¿Cambia mucho mi gasto?', 'Marca personal en press banca']) expect(ordersChange(q), q).toBe(false)
   })
 
   it('preguntas con una parte de cada módulo', () => {
@@ -167,6 +189,39 @@ describe('revisión antes de enseñar la respuesta', () => {
     const p = montar((_r, n) => (n === 0 ? calls(['entreno_semana', {}]) : text('')))
     expect((await p.ask('¿Qué entrené?')).final).toMatch(/^No he conseguido preparar la respuesta/)
     expect(p.provider.requests).toHaveLength(3)
+  })
+
+  it('texto con una cifra sin respaldo junto a una consulta: ni se ve ni se guarda', async () => {
+    const s = montar((_r, n) => (n === 0 ? [{ type: 'delta', text: 'Has gastado 93,95 €. Lo compruebo.' }, ...calls(['finanzas_resumen_mes', {}])] : text('Has gastado 39,95 €.')))
+    const r = await s.ask('¿Cuánto he gastado?')
+    expect(r.visto).not.toContain('93,95')
+    expect(JSON.stringify(s.store.messages)).not.toContain('93,95')
+  })
+
+  it('sin herramientas al principio: el borrador no se ve aunque haya que corregirlo', async () => {
+    const s = montar((_r, n) => (n === 0 ? text('Tienes un saldo de ', '77 €.') : n === 1 ? calls(['finanzas_resumen_mes', {}]) : text('Tienes 39,95 €.')))
+    expect((await s.ask('Hola, resúmeme todo')).visto).toMatch(/^Tienes 39,95 €\./)
+  })
+
+  it('si falla al corregir, queda el borrador con su aviso; cortada a mitad, sin la cifra incompleta', async () => {
+    const s = montar((_r, n) => {
+      if (n === 2) throw new LlmError('timeout', 'Tarda demasiado.')
+      return n === 0 ? calls(['finanzas_resumen_mes', {}]) : text('Has gastado 93,95 €.')
+    })
+    expect((await s.ask('¿Cuánto he gastado?')).final).toMatch(/93,95 €\.\n\n\*\*Aviso de la app/)
+    const p = montar((_r, n) => (n === 0 ? calls(['finanzas_resumen_mes', {}]) : (async function* (): AsyncGenerator<LlmChunk> {
+      yield { type: 'delta', text: 'Has gastado 3' }
+      throw new LlmError('aborted', 'Cancelada.')
+    })()))
+    expect(withoutFooter((await p.ask('¿Cuánto he gastado?')).final)).toBe('Has gastado ')
+  })
+
+  it('una aclaración («la de torso») mantiene las acciones de la orden anterior', async () => {
+    const s = montar((_r, n) => (n === 0 ? text('¿Cuál muevo?') : calls(['entreno_semana_mover', {}])))
+    const r = await s.ask('Mueve la sesión de mañana al sábado')
+    const antes = s.provider.requests.length
+    await s.ask('¿La de torso?', r.threadId)
+    expect(s.provider.requests[antes].tools?.map((t) => t.name)).toContain('entreno_semana_mover')
   })
 
   it('una orden sin propuesta se reclama; si el modelo pregunta algo, no', async () => {

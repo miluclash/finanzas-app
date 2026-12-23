@@ -204,14 +204,18 @@ const CHANGE_STEMS = [
   'apunt', 'anot', 'anad', 'agreg', 'registr', 'crea', 'cree', 'haz', 'hag', 'guard', 'pon$', 'ponme', 'ponlo', 'ponla', 'poner', 'ponga', 'met$', 'mete', 'mueve', 'muev', 'mover',
   'pasa$', 'pasalo', 'pasala', 'pasar', 'cambi', 'edit', 'modific', 'corrig', 'correg', 'arregl', 'actualiz', 'borr', 'elimin', 'quit', 'anul', 'cancel', 'marca', 'categoriz',
   'recategoriz', 'clasific', 'reclasific', 'fij', 'ajust', 'sub', 'baj', 'aument', 'reduc', 'planific', 'program', 'organiz', 'prepar', 'propon', 'renombr', 'sustituy', 'reemplaz',
-  'dibuj', 'grafic', 'pint', 'he pagado', 'he comprado', 'he cobrado', 'he entrenado', 'he hecho'
+  'establec', 'aplaz', 'pospon', 'adelant', 'retras', 'asign', 'reserv', 'quiero', 'necesito', 'dibuj', 'grafic', 'pint', 'he pagado', 'he comprado', 'he cobrado', 'he entrenado', 'he hecho'
 ]
 const CHANGE_RE = stemsRe(CHANGE_STEMS)
 
-/** ¿Puede estar pidiendo un cambio? Decide si van las herramientas de acción. */
+/** Empieza como una consulta («cuánto…», «dime…»). */
+const QUERY_START_RE = /^[^a-z0-9]*(?:(?:y|oye|hola|pues|entonces)[ ,]+)*(?:a |en |de |con |por |desde |para )?(?:cuant[oa]s?|que|como|cual(?:es)?|cuando|donde|quien|dime|busca|muestra|muestrame|ensename|ver|lista|resume|resumeme|explica|explicame|cuentame|compara|revisa)(?![a-z0-9])/
+
+/** ¿Puede estar pidiendo un cambio? Solo se descarta si es claramente una consulta: decide si van las herramientas de acción. */
 export function wantsChange(text: string): boolean {
   const t = norm(text)
   // «Sí», «vale, adelante»… confirman algo que el asistente acaba de ofrecer.
+  if (!t.includes('?') && !QUERY_START_RE.test(t)) return true
   return CHANGE_RE.test(t) || /^[^a-z0-9]*(si|vale|ok|venga|adelante|dale|perfecto|claro|de acuerdo|hecho)(?![a-z0-9])/.test(t)
 }
 
@@ -221,6 +225,8 @@ const ORDER_RE = new RegExp(`^(?:oye |vale |ok |por favor |y )*${ORDER}(?![a-z0-
 
 /** Es claramente una orden («Mueve la sesión…»): la respuesta tiene que traer una propuesta. */
 export function ordersChange(text: string): boolean {
+  // Con interrogación es una pregunta («¿Sube mi volumen?»); «marca personal» es un nombre.
+  if (/[¿?]/.test(text) || /^\W*marca (personal|en|de)\b/.test(norm(text))) return false
   return ORDER_RE.test(norm(text).replace(/[¿¡,.:;]/g, ' ').replace(/\s+/g, ' ').trim())
 }
 

@@ -17,24 +17,27 @@ export function isIncomplete(content: string): boolean {
 }
 
 interface ListRef {
+  /** Dónde está («mes.categorias»). */
+  path: string
   parent: Record<string, unknown>
   key: string
   list: unknown[]
   size: number
 }
 
-function biggestList(value: unknown, parent: Record<string, unknown> | null, key: string, best: ListRef | null): ListRef | null {
+function biggestList(value: unknown, parent: Record<string, unknown> | null, key: string, best: ListRef | null, path = ''): ListRef | null {
   if (Array.isArray(value)) {
     if (parent && value.length > 1) {
       const size = JSON.stringify(value).length
-      if (!best || size > best.size) best = { parent, key, list: value, size }
+      if (!best || size > best.size) best = { path, parent, key, list: value, size }
     }
+    if (value.length === 1) return biggestList(value[0], null, '', best, path)
     // Las listas de dentro solo se miran a través de sus objetos: primero se acorta la de fuera.
     return best
   }
   if (value && typeof value === 'object') {
     const o = value as Record<string, unknown>
-    for (const [k, v] of Object.entries(o)) best = biggestList(v, o, k, best)
+    for (const [k, v] of Object.entries(o)) best = biggestList(v, o, k, best, path ? `${path}.${k}` : k)
   }
   return best
 }
@@ -76,8 +79,8 @@ export function fitResult(content: string, max: number): string {
     const big = biggestList(root, null, '', null)
     if (!big) return clip(out, max)
     const keep = Math.max(1, Math.min(big.list.length - 1, Math.floor(big.list.length * Math.max(0.1, 1 - (out.length - max) / big.size))))
-    const prev = totals.get(big.key)
-    totals.set(big.key, { total: prev?.total ?? big.list.length, shown: keep })
+    const prev = totals.get(big.path)
+    totals.set(big.path, { total: prev?.total ?? big.list.length, shown: keep })
     big.parent[big.key] = recentLast(big.list) ? big.list.slice(-keep) : big.list.slice(0, keep)
   }
   return clip(JSON.stringify(root), max)

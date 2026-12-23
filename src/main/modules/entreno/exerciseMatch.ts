@@ -38,9 +38,11 @@ const containsAll = (have: Set<string>, want: Set<string>) => [...want].every((w
 
 /**
  * Ejercicios que encajan. Manda lo más exacto: id; título o alias iguales; mismas palabras; y, si no,
- * los que contienen todas las palabras. `all`: todos los que encajan de cualquier forma (para listas).
+ * los que contienen todas las palabras. `mode`: `all`, todos los que encajan de cualquier forma (para
+ * listas); `strict`, sin los que solo contienen las palabras (para escribir: «press banca» no puede
+ * acabar en «Incline Bench Press»).
  */
-export function matchExercises(list: readonly Exercise[], query: string | number, all = false): Exercise[] {
+export function matchExercises(list: readonly Exercise[], query: string | number, mode: 'best' | 'all' | 'strict' = 'best'): Exercise[] {
   const byId = list.filter((e) => String(e.id) === String(query))
   if (byId.length) return byId
   const q = norm(String(query))
@@ -48,9 +50,9 @@ export function matchExercises(list: readonly Exercise[], query: string | number
   if (!q || !want.size) return []
   const names = (e: Exercise) => [e.title, ...e.aliases.map((a) => a.alias)]
   const contains = list.filter((e) => names(e).some((n) => norm(n).includes(q) || containsAll(words(n), want)))
-  if (all) return contains
+  if (mode === 'all') return contains
   const exact = contains.filter((e) => names(e).some((n) => norm(n) === q))
   if (exact.length) return exact
   const same = contains.filter((e) => names(e).some((n) => words(n).size === want.size && containsAll(words(n), want)))
-  return same.length ? same : contains
+  return same.length || mode === 'strict' ? same : contains
 }

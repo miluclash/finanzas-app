@@ -8,6 +8,9 @@ import { addDays, monthEnd } from '@shared/dates'
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 const MONTH_RE = `(${MONTHS.join('|')}|setiembre)`
 
+/** Tras un día suelto («jueves 24») no puede venir una hora, una fecha más larga ni una cantidad («20 minutos»). */
+const DAY_END = '(?=\\s*(?:$|[;)(*|\\n]|[.,:](?!\\d)|(?:y|e|o|al|hasta|a las|fue|es|era|tienes|toca|te|no|hiciste)(?![a-zñáéíóú])))'
+
 const DATE_RE = new RegExp(
   [
     '(?<iso>\\b\\d{4}-\\d{2}-\\d{2})',
@@ -15,7 +18,7 @@ const DATE_RE = new RegExp(
     '(?<dmy>\\b\\d{1,2}/\\d{1,2}(?:/\\d{4}|/\\d{2})?\\b|\\b\\d{1,2}-\\d{1,2}(?:-\\d{4})?\\b)',
     `(?<text>\\b\\d{1,2} de ${MONTH_RE}(?: (?:de|del) \\d{4})?)`,
     // «jueves 24», «día 8», «del 21 al 27»
-    '(?<day>\\b(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|d[ií]a) \\d{1,2}\\b(?![/-]| de |[.,]\\d)|\\b(?:el|del|al) \\d{1,2}\\b(?! ?[€%]| (?:euros?|kg|kilos?|km|metros?|m|min)\\b|[/-]| de |[.,]\\d))',
+    `(?<day>\\b(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|d[ií]a|el|del|al) \\d{1,2}${DAY_END})`,
     '(?<time>\\b\\d{1,3}:\\d{2}(?::\\d{2})?\\b)',
     '(?<hours>\\b\\d+ ?h(?:oras?)?(?: y)? ?\\d{1,2} ?(?:min(?:utos?)?|m)?\\b)'
   ].join('|'),
@@ -96,7 +99,7 @@ export function collectFacts(toolResults: readonly string[], args: readonly unkn
   }
   for (const a of args) walk(f, a)
   factsFromText(f, question)
-  for (let i = -7; i <= 7; i++) addDate(f, addDays(today, i))
+  for (let i = -1; i <= 1; i++) addDate(f, addDays(today, i))
   for (const m of f.months) {
     f.dates.add(`${m}-01`)
     f.dates.add(monthEnd(m))
@@ -171,7 +174,7 @@ export function unverified(answer: string, f: Facts): string[] {
 
 const WEEKDAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado']
 const WEEKDAY_DATE_RE = new RegExp(
-  `\\b(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)(,? (?:d[ií]a )?)(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{4})?|\\d{1,2} de ${MONTH_RE}(?: (?:de|del) \\d{4})?|\\d{1,2}(?![\\d/-]| de |[.,]\\d))`,
+  `\\b(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)(,? (?:d[ií]a )?)(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{4})?|\\d{1,2} de ${MONTH_RE}(?: (?:de|del) \\d{4})?|\\d{1,2}${DAY_END})`,
   'gi'
 )
 

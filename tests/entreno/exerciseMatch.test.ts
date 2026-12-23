@@ -6,7 +6,7 @@ import type { Exercise } from '../../src/shared/modules/entreno/types'
 const list = ['Bench Press (Barbell)', 'Incline Bench Press (Barbell)', 'Squat (Barbell)', 'Front Squat', 'Dumbbell Row', 'Rowing Machine', 'Zancadas Con Mancuernas', 'Natación'].map(
   (title, i) => ({ id: i + 1, title, aliases: title === 'Squat (Barbell)' ? [{ id: 1, alias: 'Sentadilla trasera' }] : [] }) as unknown as Exercise
 )
-const buscar = (q: string | number, all = false) => matchExercises(list, q, all).map((e) => e.title)
+const buscar = (q: string | number, mode?: 'all' | 'strict') => matchExercises(list, q, mode).map((e) => e.title)
 
 describe('matchExercises', () => {
   it('español e inglés, orden y palabras vacías', () => {
@@ -21,9 +21,14 @@ describe('matchExercises', () => {
     expect(buscar(4)).toEqual(['Front Squat'])
     expect(buscar('sentadilla trasera')).toEqual(['Squat (Barbell)'])
   })
+  it('para escribir, solo si es el mismo ejercicio', () => {
+    expect(buscar('press banca', 'strict')).toEqual([])
+    expect(buscar('press de banca con barra', 'strict')).toEqual(['Bench Press (Barbell)'])
+    expect(matchExercises([list[1]], 'press banca', 'strict')).toEqual([])
+  })
   it('sin nada parecido, vacío; la lista completa trae todos los que encajan', () => {
     expect(buscar('curl de biceps')).toEqual([])
     expect(buscar('  ')).toEqual([])
-    expect(buscar('sentadilla', true)).toEqual(['Squat (Barbell)', 'Front Squat'])
+    expect(buscar('sentadilla', 'all')).toEqual(['Squat (Barbell)', 'Front Squat'])
   })
 })

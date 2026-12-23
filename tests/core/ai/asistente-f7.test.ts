@@ -126,7 +126,7 @@ describe('asistente F7: herramientas por módulo', () => {
     expect(s.store.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'Segundo.' })
   })
 
-  it('con el módulo bien elegido no se repite: el texto retenido del primer paso se emite una vez, y con todas no se retiene', async () => {
+  it('con el módulo bien elegido no se repite: la respuesta se emite una vez, entera y ya revisada', async () => {
     const s = setup((_req, n) => (n === 0 ? [{ type: 'delta', text: 'Miro…' }, ...calls(['finanzas_resumen', {}])] : text('Has gastado 3.')))
     await s.ask('¿Cuánto gasté hoy?')
     expect(s.provider.requests).toHaveLength(2)
@@ -134,7 +134,7 @@ describe('asistente F7: herramientas por módulo', () => {
     const todas = setup(() => text('Hola', ', ¿qué tal?'))
     await todas.ask('Hola')
     expect(todas.provider.requests).toHaveLength(1)
-    expect(todas.log.events.filter((e) => e.type === 'delta')).toHaveLength(2)
+    expect(todas.log.events.filter((e) => e.type === 'delta')).toMatchObject([{ text: 'Hola, ¿qué tal?' }])
   })
 
   it('una herramienta que no existe vuelve como error claro (y no tumba la respuesta)', async () => {

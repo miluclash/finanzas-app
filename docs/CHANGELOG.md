@@ -14,7 +14,7 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 - **Récords**: encuentra «press banca» aunque el ejercicio se llame «Bench Press (Barbell)», sin dar vueltas.
 - **Semana de entreno**: una sesión prevista para el jueves y hecha el martes ya no aparece como hecha el jueves.
 - **Límite**: se comprueba que cada cifra existe en tus datos, no que la frase que la rodea sea correcta. Ante una decisión importante, mira la página.
-- Las respuestas con datos aparecen de golpe, ya revisadas, en vez de escribirse poco a poco.
+- Las respuestas aparecen de golpe, ya revisadas, en vez de escribirse poco a poco.
 
 ### Asistente: consulta de recordatorios
 

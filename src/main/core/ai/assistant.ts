@@ -136,7 +136,7 @@ interface Run {
 /** Herramientas de la respuesta en curso: el alcance (módulo) y las que se enviaron en el último paso. */
 interface StepState {
   scope: ToolScope
-  /** Van también las herramientas de acción. */
+  /** Van también las herramientas de acción (la pregunta, o las dos anteriores, pueden pedir un cambio). */
   actions: boolean
   sent: Set<string>
 }
@@ -496,6 +496,8 @@ export class Assistant<C> {
     const signal = run.controller.signal
     const proposals: AiProposal[] = []
     let text = ''
+    /** Borrador que se mandó corregir: si la corrección falla, es lo que queda (con su aviso). */
+    let draft = ''
     this.emit({ type: 'start', runId, threadId })
     try {
       const provider = this.deps.provider(run.settings)
@@ -507,8 +509,8 @@ export class Assistant<C> {
       if (run.extra) run.evidence.question += run.extra
       const state: StepState = {
         scope: classifyQuestion(`${lastUser?.content ?? ''}${run.extra ?? ''}`, recent),
-        // Una pregunta de seguimiento de una propuesta («mejor el viernes») también puede pedir un cambio.
-        actions: wantsChange(lastUser?.content ?? '') || recent.some((n) => this.tools.get(n)?.kind === 'action'),
+        // «La de torso» puede completar una orden de antes, y «mejor el viernes», cambiar una propuesta.
+        actions: stored.filter((m) => m.role === 'user').slice(-3).some((m) => wantsChange(m.content)) || recent.some((n) => this.tools.get(n)?.kind === 'action'),
         sent: new Set()
       }
       const system = systemPrompt(this.deps.today(), this.asOf())
@@ -526,9 +528,6 @@ export class Assistant<C> {
         // pregunta se clasificara mal y se repite con todas. Mientras tanto su texto se retiene (no se
         // emite) para que Michael no lo vea dos veces; si no hace falta repetir, se emite de golpe.
         const tentative = step === 0 && !retried && allowTools && schemas.length < this.toolSchemas('all', state.actions).length
-        // Una respuesta con datos no se enseña hasta revisarla.
-        const checked = tentative || step > 0
-        let held = ''
         const tools = allowTools ? schemas : undefined
         const tail: LlmMessage[] = allowTools ? [] : [{ role: 'system', content: noMoreTools }]
         const budgetFor = (think: boolean) =>
@@ -568,14 +567,8 @@ export class Assistant<C> {
           for await (const chunk of provider.chat(req)) {
             if (signal.aborted) throw new LlmError('aborted', 'Respuesta cancelada.')
             if (chunk.type === 'delta') {
+              // No se enseña hasta revisar la respuesta entera.
               text += chunk.text
-              // Con una cifra, se retiene desde ahí hasta comprobarla.
-              if (checked || held || /\d/.test(chunk.text)) {
-                held += chunk.text
-                continue
-              }
-              endLoading()
-              this.emit({ type: 'delta', runId, threadId, text: chunk.text })
             } else if (chunk.type === 'thinking') {
               endLoading()
               this.emit({ type: 'thinking', runId, threadId, text: chunk.text })
@@ -605,14 +598,13 @@ export class Assistant<C> {
               maxSteps = Math.max(maxSteps, step + 1 + REVIEW_EXTRA_STEPS)
               continue
             }
-            text = held = proposals.length ? 'Revisa la propuesta y confírmala en su tarjeta.' : 'No he conseguido preparar la respuesta. Vuelve a preguntármelo, si puede ser con algo más concreto.'
+            text = proposals.length ? 'Revisa la propuesta y confírmala en su tarjeta.' : 'No he conseguido preparar la respuesta. Vuelve a preguntármelo, si puede ser con algo más concreto.'
           }
-          const facts = this.facts(run)
-          text = fixWeekdays(text, facts)
-          held = fixWeekdays(held, facts)
+          text = fixWeekdays(text, this.facts(run))
           const problems = reviewed ? null : this.review(run, text, proposals)
           if (problems) {
             reviewed = true
+            draft = text
             // Aunque ya hubiera gastado los pasos, tiene margen para consultar lo que falta.
             maxSteps = Math.max(maxSteps, step + 1 + REVIEW_EXTRA_STEPS)
             if (problems.widen) state.scope = 'all'
@@ -621,12 +613,13 @@ export class Assistant<C> {
             text = ''
             continue
           }
-          const extra = this.closing(run, text)
-          text += extra
-          if (held || extra) this.emit({ type: 'delta', runId, threadId, text: held + extra })
+          text += this.closing(run, text)
+          this.emit({ type: 'delta', runId, threadId, text })
           break
         }
-        if (held) this.emit({ type: 'delta', runId, threadId, text: held })
+        // Lo que diga antes de consultar no puede llevar datos sin respaldo.
+        if (this.unverified(run, text).length) text = ''
+        if (text) this.emit({ type: 'delta', runId, threadId, text })
         // Ids únicos dentro del paso (el proveedor puede no darlos).
         const seen = new Set<string>()
         const unique = calls.map((c) => {
@@ -648,6 +641,9 @@ export class Assistant<C> {
       await this.finish(run, text, proposals)
       this.emit({ type: 'done', runId, threadId })
     } catch (e) {
+      // Cortada a mitad, la última cifra puede estar incompleta.
+      text = text.replace(/[-−\d][\d.,:/-]*$/, '')
+      if (!text.trim()) text = draft
       if (text.trim() || proposals.length) {
         text += this.closing(run, text)
         try {
