@@ -180,7 +180,7 @@ Requisitos: Node.js 22 o superior y Git.
 
 ```bash
 npm install
-npm run dev          # la app en modo desarrollo (el proceso principal no se recarga solo: reinícialo tras cambiarlo)
+npm run dev          # la app en modo desarrollo, sobre una copia de tus datos (el proceso principal no se recarga solo: reinícialo tras cambiarlo)
 npm test             # tests (Vitest), incluidos los dorados de finanzas
 npm run typecheck    # comprobación de tipos (obligatoria antes de cada commit)
 npm run build        # compila a out/
@@ -188,6 +188,8 @@ npm run e2e          # prueba de extremo a extremo con Electron (necesita FINANZ
 npm run ai:bateria   # preguntas reales a tu Ollama para ver si el modelo elige bien las herramientas (necesita FINANZAS_DATA_DIR)
 npm run dist:win     # instalador .exe en release/ (en Windows)
 ```
+
+**Copia automática.** `npm run dev` copia tu base a `%APPDATA%\Finanzas-dev` y abre esa copia: tus datos reales no se tocan y puedes tener abierta a la vez la app instalada. Cada vez se hace una copia nueva; con `npm run dev:conservar` sigues con la anterior. La copia no usa Telegram. Para trabajar con los datos reales, `npm run dev:real` (haz antes una copia de seguridad).
 
 **Datos de prueba.** Pon `FINANZAS_DATA_DIR=C:\ruta\a\carpeta` antes de `npm run dev` para trabajar con una carpeta de datos separada de la real. La prueba de extremo a extremo y la batería del asistente se niegan a arrancar sin ella.
 

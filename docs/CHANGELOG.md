@@ -4,6 +4,12 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+### Desarrollo: `npm run dev` con copia automática
+
+- `npm run dev` trabaja siempre sobre una copia nueva de tu base (`%APPDATA%\Finanzas-dev`), con el título «Finanzas (pruebas)». No hace falta copia de seguridad ni cerrar la app instalada.
+- `npm run dev:conservar` sigue con la última copia; `npm run dev:real` abre los datos reales.
+- La app instalada no cambia.
+
 ### Asistente: datos exactos
 
 - **La app revisa cada respuesta antes de enseñártela.** Las cifras y fechas tienen que estar en tus datos. Si alguna no está, el modelo tiene que corregirla; si sigue sin comprobarse, lo ves en un «Aviso de la app».

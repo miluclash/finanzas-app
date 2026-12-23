@@ -44,6 +44,11 @@ function dataDir(): string {
   return path.join(app.getPath('appData'), 'Finanzas')
 }
 
+/** Con una carpeta de datos aparte (`npm run dev`, e2e): no es la app de verdad. */
+const dePrueba = !app.isPackaged && !!process.env.FINANZAS_DATA_DIR
+// La caché y el bloqueo de «una sola copia» van con esos datos: así se puede tener abierta a la vez la instalada.
+if (dePrueba) app.setPath('userData', path.join(path.resolve(dataDir()), 'electron'))
+
 let mainWindow: BrowserWindow | null = null
 let core: CoreContext | null = null
 let handlers: Handlers | null = null
@@ -58,7 +63,7 @@ const arrancarOculta = process.argv.includes('--oculta')
 let arrancada = false
 
 /** Nombre que se ve en la ventana, los diálogos y la bandeja (no se renombra en esta fase). */
-const APP_TITLE = 'Finanzas'
+const APP_TITLE = dePrueba ? 'Finanzas (pruebas)' : 'Finanzas'
 
 function iconPath(): string {
   return app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '../../resources/icon.png')
@@ -162,6 +167,8 @@ function createWindow(): void {
   mainWindow.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith('file://') && !(isDev && url.startsWith(process.env.ELECTRON_RENDERER_URL!))) e.preventDefault()
   })
+  // El <title> de la página no pisa «Finanzas (pruebas)».
+  if (dePrueba) mainWindow.on('page-title-updated', (e) => e.preventDefault())
   if (isDev) mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL!)
   else mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
 }

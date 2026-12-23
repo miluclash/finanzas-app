@@ -27,6 +27,7 @@ Después hay que separar a mano lo que es nombre de la app de lo que es el módu
 | `electron-builder.yml` | `publish.repo: finanzas-app` (línea 39) | Si se renombra el repo de GitHub, el autoupdater busca releases en el sitio viejo |
 | `src/main/core/updater.ts` | Comentario sobre `%APPDATA%\Finanzas` (línea 3) | Solo documentación. Antes estaba en `src/main/updater.ts` |
 | `scripts/golden-capture.mjs` | Lee `%APPDATA%\Finanzas\finanzas.sqlite` como origen de la captura (líneas 6, 23-24, 48 y 66; salvo `FINANZAS_DATA_DIR`) | Si cambia la carpeta de datos, hay que cambiar también este script |
+| `scripts/dev.mjs`, `tests/dev-copia.test.ts`, `src/main/index.ts` (`APP_TITLE`), `CLAUDE.md`, `README.md` | `npm run dev` lee `%APPDATA%\Finanzas` y crea `%APPDATA%\Finanzas-dev`; título «Finanzas (pruebas)» | Cambiar las dos carpetas y el título a la vez que la carpeta de datos |
 | `tests/golden-finanzas.local.test.ts` | Carpeta dorada `%APPDATA%\Finanzas-golden` (con `finanzas.sqlite`, `meta.json` y `golden.json`, líneas 5 y 17), fuera del repo | Si la app cambia de nombre, hay que mover esa carpeta o recapturar la línea base |
 
 ### Variables de entorno
