@@ -426,7 +426,7 @@ La sesión principal (orquestador) va con **Opus 5.5** (desde F2; en F0 y F1 fue
 ## 13. Estado (21/12/2026)
 
 - **Publicadas**: 1.0.0 (07/12/2026) y 1.0.1 (12/12/2026).
-- **F8 Recordatorios**: en `main` (PR #20) y probada por Michael. Versión **1.1.0** preparada en la rama `version/1.1.0`; falta que Michael haga el merge y pulse «Run workflow».
+- **F8 Recordatorios**: en `main` (PR #20) y probada por Michael. Versión **1.1.0** publicada. El parche del asistente (PR #22, datos exactos y consulta de recordatorios) va en la **1.1.1**, preparada en la rama `version/1.1.1`; falta que Michael haga el merge y pulse «Run workflow».
 - **Siguiente**:
   - Parche de eficacia del asistente (pendientes de `docs/PROBLEMAS.md`, batería del 07/12/2026).
   - Parche de cambio de nombre (`docs/NOMBRE_APP.md`).
