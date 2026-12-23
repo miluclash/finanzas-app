@@ -4,6 +4,8 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+## 1.1.1 (23/12/2026)
+
 ### Asistente: datos exactos
 
 - **La app revisa cada respuesta antes de enseñártela.** Las cifras y fechas tienen que estar en tus datos. Si alguna no está, el modelo tiene que corregirla; si sigue sin comprobarse, lo ves en un «Aviso de la app».
