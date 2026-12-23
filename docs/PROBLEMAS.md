@@ -23,6 +23,7 @@ Registro de incidencias encontradas al usar la app: qué pasó, cómo se diagnos
 - [ ] **«Mueve la sesión de mañana al sábado»**: el modelo consulta `entreno_dia`, pero no llega a proponer el cambio con `entreno_semana_mover`. Hay que revisar la descripción de la herramienta de mover para que acepte «mañana» y un día de destino directamente, o indicar en el prompt que, tras leer, debe proponer el cambio.
 - [ ] **Preguntas mixtas** («¿Cuánto me gasto al mes en el gimnasio y cuántas veces voy?»): solo responde la parte de dinero y olvida la de entreno. Habría que pedir en el prompt que responda a todas las partes de la pregunta, o detectar las preguntas de dos módulos.
 - [ ] **«¿Cuál es mi récord en press banca?»**: acierta, pero en 6 pasos (busca el ejercicio 4 veces) y tarda 20 s. Hay que hacer que `entreno_records` acepte el nombre del ejercicio sin búsqueda previa, o mejorar lo que devuelve `entreno_ejercicios`.
+- [ ] **Sin sitio para los resultados** (23/12/2026): si la pregunta no nombra ni Finanzas ni Entreno (o nombra los dos), se envían todas las herramientas (unos 7.900 tokens estimados de 12.288). Con el razonamiento activado no queda presupuesto y cada resultado se recorta a 400 caracteres: el modelo contesta con datos a medias. Resuelto solo para las preguntas de recordatorios (alcance `core`). Opciones: descripciones más cortas, menos herramientas por pregunta o una ventana mayor.
 - [ ] **Evolución del patrimonio**: 23,5 s. Hay que revisar el tamaño de lo que devuelve `finanzas_patrimonio`.
 
 ---

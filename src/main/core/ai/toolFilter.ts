@@ -5,11 +5,12 @@
 // herramientas que se usaron antes en la conversación) y decide:
 // - palabras de Finanzas y ninguna de Entreno → las de `finanzas`;
 // - palabras de Entreno y ninguna de Finanzas → las de `entreno`;
+// - palabras de recordatorios y ninguna de los módulos → solo las del núcleo;
 // - de los dos, o de ninguno y sin pistas en la conversación → todas (en caso de duda, todas).
-// Las del núcleo (`core_*`: métricas y gráficos) van siempre.
+// Las del núcleo (`core_*`: métricas, gráficos y recordatorios) van siempre.
 import type { AiToolOwner } from '@shared/core/ai-types'
 
-export type ToolScope = 'finanzas' | 'entreno' | 'all'
+export type ToolScope = 'finanzas' | 'entreno' | 'core' | 'all'
 
 /**
  * Raíces de palabras (sin tildes, en minúsculas). Se buscan al principio de una palabra: «gast»
@@ -147,6 +148,10 @@ const ENTRENO_STEMS = [
   'tocan$'
 ]
 
+/** Recordatorios de Telegram: su herramienta es del núcleo. */
+const RECORDATORIOS_STEMS = ['recordatorio', 'telegram', 'bot$', 'aviso$', 'avisos$']
+const RECORDATORIOS_TOOL = 'core_recordatorios'
+
 const norm = (s: string) =>
   s
     .toLowerCase()
@@ -158,6 +163,7 @@ const stemRe = (s: string) => (s.endsWith('$') ? `${escapeRe(s.slice(0, -1))}(?!
 const stemsRe = (stems: string[]) => new RegExp(`(?:^|[^a-z0-9])(?:${stems.map(stemRe).join('|')})`)
 const FINANZAS_RE = stemsRe(FINANZAS_STEMS)
 const ENTRENO_RE = stemsRe(ENTRENO_STEMS)
+const RECORDATORIOS_RE = stemsRe(RECORDATORIOS_STEMS)
 
 /** Dueño de una herramienta por su prefijo (`finanzas_…`), o `null` si no es de nadie conocido. */
 export function toolOwner(name: string): AiToolOwner | null {
@@ -180,6 +186,9 @@ export function classifyQuestion(text: string, recentTools: readonly string[] = 
   if (m.finanzas && !m.entreno) return 'finanzas'
   if (m.entreno && !m.finanzas) return 'entreno'
   if (m.finanzas && m.entreno) return 'all'
+  // Con menos herramientas queda sitio en la ventana para el resultado entero.
+  if (RECORDATORIOS_RE.test(norm(text))) return 'core'
+  if (recentTools.length > 0 && recentTools.every((n) => n === RECORDATORIOS_TOOL)) return 'core'
   const owners = new Set<'finanzas' | 'entreno'>()
   for (const name of recentTools) {
     const o = toolOwner(name)
@@ -188,7 +197,7 @@ export function classifyQuestion(text: string, recentTools: readonly string[] = 
   return owners.size === 1 ? [...owners][0] : 'all'
 }
 
-/** Herramientas de un alcance: las del módulo y las del núcleo (`all`: todas). */
+/** Herramientas de un alcance: las del módulo y las del núcleo (`core`: solo estas; `all`: todas). */
 export function toolsForScope<T extends { name: string }>(tools: readonly T[], scope: ToolScope): T[] {
   if (scope === 'all') return [...tools]
   return tools.filter((t) => {

@@ -4,6 +4,12 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+### Asistente: consulta de recordatorios
+
+- El asistente ya puede responder a preguntas como «¿qué recordatorios tengo pendientes?» o «¿marqué la transferencia como hecha?». Ve el estado de cada recordatorio, qué pulsaste en Telegram y cuándo, el próximo aviso y los últimos envíos.
+- Solo consulta: no crea, cambia ni marca recordatorios, y no habla con Telegram.
+- «Hecho» cierra el aviso, pero no significa que el movimiento esté apuntado en Finanzas.
+
 ## 1.1.0 (21/12/2026)
 
 ### F8 Recordatorios por Telegram

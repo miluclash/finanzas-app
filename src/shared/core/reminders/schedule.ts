@@ -207,3 +207,21 @@ export function dueReminders(
 export function reminderText(reminder: Pick<Reminder, 'message'>, late: boolean): string {
   return late ? `${reminder.message} (atrasado)` : reminder.message
 }
+
+/** Días que mira `nextAlertDay` hacia delante: cubre de sobra el siguiente periodo de un mensual. */
+const NEXT_ALERT_DAYS = 62
+
+/**
+ * Día del próximo aviso (a la hora del recordatorio) si nadie lo marca antes, o null si está inactivo.
+ * Usa las reglas de `dueReminders` día a día. No tiene en cuenta la comprobación del módulo, que se
+ * hace al ir a enviar.
+ */
+export function nextAlertDay(reminder: Reminder, events: readonly ReminderEvent[], clock: ReminderClock): ISODate | null {
+  const at = reminder.hour * 60 + reminder.minute
+  for (let i = 0; i <= NEXT_ALERT_DAYS; i++) {
+    const date = addDays(clock.date, i)
+    const minutes = i === 0 ? Math.max(clock.minutes, at) : at
+    if (dueReminders([reminder], events, { date, minutes }, () => false).length > 0) return date
+  }
+  return null
+}
