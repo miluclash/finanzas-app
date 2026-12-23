@@ -57,6 +57,7 @@ import type { AiToolDef } from '../../core/registry'
 import * as blocks from './blocks'
 import * as catalog from './catalog'
 import * as exercises from './exercises'
+import { matchExercises } from './exerciseMatch'
 import * as goals from './goals'
 import { metricsServiceFor } from './metrics'
 import * as planning from './planning'
@@ -91,7 +92,14 @@ function round(n: number | null | undefined, digits = 1): number | null {
   return Math.round(n * f) / f
 }
 
-const exercise = (db: Db, q: string | number): Exercise => resolveByName(exercises.listExercises(db), q, (e) => e.id, (e) => e.title, 'el ejercicio')
+const exercise = (db: Db, q: string | number): Exercise => {
+  const list = exercises.listExercises(db)
+  const found = matchExercises(list, q, 'strict')
+  if (found.length === 1) return found[0]
+  // Si no está claro cuál es, el error de siempre con las opciones (primero las parecidas).
+  const similar = matchExercises(list, q)
+  return resolveByName(similar.length ? similar : list, q, (e) => e.id, (e) => e.title, 'el ejercicio')
+}
 const routine = (db: Db, q: string | number): Routine => resolveByName(routines.listRoutines(db), q, (r) => r.id, (r) => r.name, 'el tipo de entreno')
 const group = (db: Db, q: string | number): MuscleGroup => resolveByName(catalog.listMuscleGroups(db), q, (g) => g.id, (g) => g.name, 'el grupo muscular')
 const event = (db: Db, q: string | number): TrainingEvent => resolveByName(blocks.listEvents(db), q, (e) => e.id, (e) => e.name, 'el evento')
@@ -124,13 +132,13 @@ function dayText(
   date: string,
   cuando: string | null,
   estado: DayState,
-  previstas: ReadonlyArray<{ rutina: string; hora: string | null; hecha: boolean }>,
+  previstas: ReadonlyArray<{ rutina: string; hora: string | null; hecha: boolean; hechaEl?: string }>,
   hechas: ReadonlyArray<{ titulo: string | null; tipo: string }>,
   proxima: { fecha: string; dia: string; rutina: string } | null
 ): string {
   const dia = WEEKDAYS[dayOfWeek(date)]
   const cab = `${dia[0].toUpperCase()}${dia.slice(1)} ${formatDate(date)}${cuando ? ` (${cuando})` : ''}`
-  const prev = (xs: typeof previstas) => lista(xs.map((p) => `${p.rutina}${p.hora ? ` (${p.hora})` : ''}`))
+  const prev = (xs: typeof previstas) => lista(xs.map((p) => `${p.rutina}${p.hora ? ` (${p.hora})` : ''}${p.hechaEl ? ` (se hizo el ${WEEKDAYS[dayOfWeek(p.hechaEl)]} ${formatDate(p.hechaEl)})` : ''}`))
   const hecho = lista(hechas.map((h) => h.titulo ?? h.tipo))
   const pend = previstas.filter((p) => !p.hecha)
   const sig = proxima ? ` Próxima: ${proxima.rutina}, ${proxima.dia} ${formatDate(proxima.fecha)}.` : ''
@@ -284,7 +292,7 @@ const readTools: AiToolDef[] = [
     name: 'entreno_semana',
     label: 'Consultando la semana de entreno',
     description:
-      'Semana de entreno (de lunes a domingo) que contiene una fecha (sin fecha, la semana de hoy): cada día con su estado (hecha, hoy, planificada, descanso, sin-hacer), las sesiones previstas y las hechas, y la próxima sesión.',
+      'Semana de entreno (de lunes a domingo) que contiene una fecha (sin fecha, la semana de hoy): cada día con su estado (hecha, hoy, planificada, descanso, sin-hacer), las sesiones previstas y las hechas, cuántas sesiones se han hecho en la semana y la próxima. «previstas» es el plan y «hechas» lo entrenado ESE día; si lo previsto se hizo otro día, lo dice «hechaEl».',
     parameters: params({ fecha: dateParam('Opcional: por defecto, hoy.') }),
     args: DateArgs,
     run: (ctx, a) => {
@@ -293,11 +301,14 @@ const readTools: AiToolDef[] = [
         desde: w.weekStart,
         hasta: w.weekEnd,
         plan: w.source,
+        sesionesHechas: w.days.reduce((n, d) => n + d.workouts.length, 0),
+        diasEntrenados: w.days.filter((d) => d.workouts.length > 0).length,
         dias: w.days.map((d) => ({
           fecha: d.date,
           dia: WEEKDAYS[d.weekday],
-          estado: d.status,
-          previstas: d.slots.map((s) => ({ rutina: s.routineName, tipo: s.kind ? KIND_LABEL[s.kind] : null, hora: s.time, hecha: s.doneWorkoutId != null })),
+          // Lo previsto para este día se hizo otro día: no es un día entrenado.
+          estado: d.slots.length > 0 && !d.workouts.length && d.slots.every((s) => s.doneWorkoutId != null && s.doneDate !== d.date) ? 'ya hecha otro día' : d.status,
+          previstas: d.slots.map((s) => ({ rutina: s.routineName, tipo: s.kind ? KIND_LABEL[s.kind] : null, hora: s.time, hecha: s.doneWorkoutId != null, ...(s.doneDate && s.doneDate !== d.date ? { hechaEl: s.doneDate } : {}) })),
           hechas: d.workouts.map((x) => ({ id: x.id, titulo: x.title ?? null, tipo: KIND_LABEL[x.kind], hora: x.startTime.slice(11, 16) }))
         })),
         proxima: w.next ? { fecha: w.next.date, rutina: w.next.routineName, hora: w.next.time, esHoy: w.next.isToday } : null
@@ -452,12 +463,14 @@ const readTools: AiToolDef[] = [
   readTool<CoreContext, { ejercicio?: string | number }>({
     name: 'entreno_records',
     label: 'Consultando los récords',
-    description: 'Récords vigentes (peso máximo, mejor e1RM, repeticiones, volumen en una sesión…) de un ejercicio o de todos (como mucho 40 ejercicios).',
+    description: 'Récords vigentes (peso máximo, mejor e1RM, repeticiones, volumen en una sesión…) de un ejercicio o de todos (como mucho 40 ejercicios). Acepta el nombre tal como lo dice Michael («press banca»), en español o en inglés: no hace falta buscar antes el ejercicio. Si hay varios parecidos, devuelve los de todos.',
     parameters: params({ ejercicio: { type: 'string', description: 'Id o nombre del ejercicio (opcional).' } }),
     args: z.object({ ejercicio: ref.optional() }).strict(),
     run: (ctx, a) => {
-      const id = a.ejercicio === undefined ? null : exercise(ctx.db, a.ejercicio).id
-      const l = limited(metricsServiceFor(ctx).records(id), 40)
+      const service = metricsServiceFor(ctx)
+      const matches = a.ejercicio === undefined ? null : matchExercises(exercises.listExercises(ctx.db), a.ejercicio)
+      const ids = matches?.length ? matches.slice(0, 5).map((e) => e.id) : a.ejercicio === undefined ? null : [exercise(ctx.db, a.ejercicio).id]
+      const l = limited(ids ? ids.flatMap((id) => service.records(id)) : service.records(null), 40)
       return {
         ejercicios: l.items.map((e) => ({
           ejercicio: e.exerciseTitle,
@@ -469,6 +482,7 @@ const readTools: AiToolDef[] = [
             fecha: r.date
           }))
         })),
+        ...(matches && matches.length > 5 ? { parecidosSinMostrar: matches.slice(5).map((e) => e.title) } : {}),
         total: l.total
       }
     }
@@ -482,8 +496,8 @@ const readTools: AiToolDef[] = [
     args: z.object({ texto: z.string().trim().max(100).optional() }).strict(),
     run: (ctx, a) => {
       const groups = new Map(catalog.listMuscleGroups(ctx.db).map((g) => [g.id, g.name]))
-      const q = a.texto ? norm(a.texto) : ''
-      const list = exercises.listExercises(ctx.db).filter((e) => !q || norm(e.title).includes(q) || e.aliases.some((x) => norm(x.alias).includes(q)))
+      const all = exercises.listExercises(ctx.db)
+      const list = a.texto ? matchExercises(all, a.texto, 'all') : all
       const l = limited(list, 100)
       return {
         ejercicios: l.items.map((e) => ({
@@ -1139,12 +1153,12 @@ const actionTools: AiToolDef[] = [
     name: 'entreno_semana_mover',
     label: 'Preparando un cambio en el plan',
     description:
-      'Propone mover una sesión del plan a otro día de la misma semana. Indica la fecha de origen, la rutina si ese día hay varias, y la fecha de destino. NO cambia nada: Michael lo confirma.',
+      'Propone mover una sesión del plan a otro día de la misma semana. Úsala directamente, sin consultar antes: «mueve la sesión de mañana al sábado» es desde «mañana» hasta «sábado». La rutina solo hace falta si ese día hay varias. NO cambia nada: Michael lo confirma.',
     parameters: params(
       {
-        desde: dateParam(),
+        desde: dateParam('Día en el que está ahora.'),
         rutina: { type: 'string', description: 'Rutina que se mueve (si ese día hay varias).' },
-        hasta: dateParam(),
+        hasta: dateParam('Día al que se mueve.'),
         posicion: { type: 'integer', description: 'Posición dentro del día de destino (opcional; por defecto, al final).' }
       },
       ['desde', 'hasta']

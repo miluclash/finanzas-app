@@ -1,5 +1,5 @@
 // Herramientas del núcleo para la IA local: lista de métricas, cálculo de una métrica, opciones de
-// los filtros y propuesta de gráfico. Leen con los servicios de siempre (`createCoreMetrics`) y el
+// los filtros, recordatorios (`reminderTools.ts`) y propuesta de gráfico. Leen con los servicios de siempre (`createCoreMetrics`) y el
 // gráfico se guarda, cuando Michael lo confirma, con `core:charts.save` (cola y auditoría).
 import { z } from 'zod'
 import { AGGREGATION_LABELS, GROUPING_LABELS, UNIT_LABELS } from '@shared/core/charts/labels'
@@ -23,6 +23,7 @@ import { createChartsService } from '../charts'
 import type { CoreContext } from '../context'
 import { UserError } from '../errors'
 import { createCoreMetrics } from '../metrics'
+import { REMINDER_AI_TOOLS } from './reminderTools'
 import { actionTool, dateParam, eur, isoDateArg, params, pct, readTool } from './toolkit'
 
 /** Puntos máximos de una métrica que se envían al modelo (los más recientes). */
@@ -204,6 +205,8 @@ export const CORE_AI_TOOLS: readonly AiToolDef<CoreContext>[] = [
       }
     }
   }),
+
+  ...REMINDER_AI_TOOLS,
 
   actionTool<CoreContext, z.infer<typeof ChartArgs>>({
     name: 'core_grafico_crear',

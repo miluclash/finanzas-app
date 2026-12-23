@@ -430,4 +430,5 @@ La sesión principal (orquestador) va con **Opus 5.5** (desde F2; en F0 y F1 fue
 - **Siguiente**:
   - Parche de eficacia del asistente (pendientes de `docs/PROBLEMAS.md`, batería del 07/12/2026).
   - Parche de cambio de nombre (`docs/NOMBRE_APP.md`).
+  - Pantalla **Coherencia** (idea aprobada por Michael el 23/12/2026, sin plan todavía): comparar en local la app con sus dos bases de Obsidian. La app detecta la diferencia y prepara la corrección; Michael solo confirma, no actualiza los dos sitios a mano. Manda Hevy en los entrenos hechos, Obsidian en el plan, las fases, la carrera y las decisiones financieras vigentes, y la app en saldos y movimientos.
 - **Qué queda abierto**: los pendientes de §3.9 y §3.10 y los de `docs/PROBLEMAS.md`.

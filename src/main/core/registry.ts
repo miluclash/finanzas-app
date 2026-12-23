@@ -103,6 +103,8 @@ export interface AppModule<H extends HandlerMap = HandlerMap, I extends ModuleId
    * puras sobre el estado en memoria: funcionan aunque Ollama esté apagado.
    */
   suggestions?(ctx: CoreContext): AiSuggestion[]
+  /** Hasta cuándo llegan los datos del módulo («último entreno guardado», 2026-12-19), para el asistente. */
+  dataAsOf?(ctx: CoreContext): { label: string; date: ISODate } | null
   importers?: readonly ImporterDef[]
   exporters?: readonly ExporterDef[]
   /** Comprobaciones «ya está hecho» para los recordatorios (ids `<id del módulo>.<nombre>`). */

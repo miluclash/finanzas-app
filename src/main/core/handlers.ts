@@ -58,7 +58,12 @@ export function createCoreAssistant(ctx: CoreContext, opts: CoreHandlerOptions =
     tools: [...CORE_AI_TOOLS, ...ctx.registry.aiTools],
     suggestions: () => collectSuggestions(ctx.registry.modules, ctx),
     emit: (e) => opts.aiEmit?.(e),
-    today: () => ctx.today()
+    today: () => ctx.today(),
+    dataAsOf: () =>
+      ctx.registry.modules.flatMap((m) => {
+        const d = m.dataAsOf?.(ctx)
+        return d ? [{ module: m.id, ...d }] : []
+      })
   })
 }
 

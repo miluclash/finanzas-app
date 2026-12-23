@@ -577,6 +577,17 @@ describe('F7: fechas relativas y «¿qué entreno toca hoy?» con la app entera'
     expect(summarizeToolResult(lunes)).toBe(lunes.resumen)
   })
 
+  it('una sesión prevista el jueves y hecha el martes: el jueves no cuenta como entrenado', async () => {
+    const m = await montar()
+    const torso = await m.h['entreno:routines.save']({ name: 'Torso ficticio', kind: 'GYM' })
+    await m.h['entreno:weekPlan.save']('2026-11-23', [{ date: '2026-11-26', routineId: torso.id, time: null }])
+    await m.h['entreno:workouts.saveManual']({ title: 'Torso ficticio', startTime: '2026-11-24T18:00', endTime: '2026-11-24T19:00', kind: 'GYM', routineId: torso.id, exercises: [] })
+    const s = m.leer('entreno_semana') as { sesionesHechas: number; diasEntrenados: number; dias: Array<{ fecha: string; estado: string; previstas: unknown[]; hechas: unknown[] }> }
+    expect(s).toMatchObject({ sesionesHechas: 1, diasEntrenados: 1 })
+    expect(s.dias.find((d) => d.fecha === '2026-11-26')).toMatchObject({ estado: 'ya hecha otro día', hechas: [], previstas: [{ hecha: true, hechaEl: '2026-11-24' }] })
+    expect((m.leer('entreno_dia', { fecha: '2026-11-26' }) as { resumen: string }).resumen).toContain('hecho Torso ficticio (se hizo el martes 24/11/2026)')
+  })
+
   it('entreno_dia: dayState cubre todos los estados', () => {
     const p = (...h: boolean[]) => h.map((hecha) => ({ hecha }))
     expect(dayState(p(true, true), 2, false, true)).toBe('hecha')

@@ -4,6 +4,24 @@ Una nota por PR, lo más nuevo arriba. Las versiones publicadas llevan su fecha;
 
 ## Sin publicar
 
+### Asistente: datos exactos
+
+- **La app revisa cada respuesta antes de enseñártela.** Las cifras y fechas tienen que estar en tus datos. Si alguna no está, el modelo tiene que corregirla; si sigue sin comprobarse, lo ves en un «Aviso de la app».
+- **Cada respuesta dice de dónde sale**: qué se ha consultado, cuándo y hasta qué día llegan los datos («Último entreno guardado: …»).
+- **Sin datos cortados en silencio**: al modelo se le envían menos herramientas, así que caben más datos. Si aun así no caben, consulta por partes o te avisa de que la respuesta puede estar incompleta.
+- **Preguntas dobles** («¿cuánto gasto en el gimnasio y cuántas veces voy?»): tiene que consultar las dos partes.
+- **«Mueve la sesión de mañana al sábado»** ya prepara la propuesta. La sigues confirmando tú.
+- **Récords**: encuentra «press banca» aunque el ejercicio se llame «Bench Press (Barbell)», sin dar vueltas.
+- **Semana de entreno**: una sesión prevista para el jueves y hecha el martes ya no aparece como hecha el jueves.
+- **Límite**: se comprueba que cada cifra existe en tus datos, no que la frase que la rodea sea correcta. Ante una decisión importante, mira la página.
+- Las respuestas aparecen de golpe, ya revisadas, en vez de escribirse poco a poco.
+
+### Asistente: consulta de recordatorios
+
+- El asistente ya puede responder a preguntas como «¿qué recordatorios tengo pendientes?» o «¿marqué la transferencia como hecha?». Ve el estado de cada recordatorio, qué pulsaste en Telegram y cuándo, el próximo aviso y los últimos envíos.
+- Solo consulta: no crea, cambia ni marca recordatorios, y no habla con Telegram.
+- «Hecho» cierra el aviso, pero no significa que el movimiento esté apuntado en Finanzas.
+
 ## 1.1.0 (21/12/2026)
 
 ### F8 Recordatorios por Telegram

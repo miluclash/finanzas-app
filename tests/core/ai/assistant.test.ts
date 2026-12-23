@@ -123,14 +123,14 @@ describe('asistente: respuestas y eventos', () => {
       ['user', '¿Cuánto gasté en ocio este mes de noviembre?'],
       ['assistant', 'Hola, ¿qué tal?']
     ])
-    expect(log.types()).toEqual(['start', 'loading', 'loading', 'delta', 'delta', 'message', 'done'])
+    expect(log.types()).toEqual(['start', 'loading', 'loading', 'delta', 'message', 'done'])
     expect(log.events.filter((e) => e.type === 'loading')).toMatchObject([{ state: 'start' }, { state: 'end' }])
     expect(log.events.every((e) => e.runId === r.runId && e.threadId === r.threadId)).toBe(true)
     const req = provider.requests[0]
     expect(req.messages[0].role).toBe('system')
     expect(req.model).toBe('qwen3.5:9b')
     expect(req.think).toBe(false)
-    expect(req.tools?.map((t) => t.name)).toEqual(['core_eco', 'core_enorme', 'core_falla', 'core_cosas_poner'])
+    expect(req.tools?.map((t) => t.name)).toEqual(['core_eco', 'core_enorme', 'core_falla'])
   })
 
   it('el prompt de sistema va en español, con la fecha de hoy, y deja claro que las acciones solo proponen', () => {
