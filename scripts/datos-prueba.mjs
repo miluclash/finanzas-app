@@ -1,11 +1,11 @@
 // Guardia de los scripts que abren la app (e2e, capturas): solo con una carpeta de datos de prueba explícita.
 // Se niegan a arrancar sin FINANZAS_DATA_DIR (la app usaría los datos reales) o si apunta a los datos reales
-// (%APPDATA%\Finanzas) o a la línea base del dorado (%APPDATA%\Finanzas-golden / FINANZAS_GOLDEN_DIR).
+// (%APPDATA%\Finanzas), a su copia de `npm run dev` (%APPDATA%\Finanzas-dev) o a la línea base del dorado (%APPDATA%\Finanzas-golden / FINANZAS_GOLDEN_DIR).
 import fs from 'node:fs'
 import path from 'node:path'
 
 /** Ruta real y comparable (sin mayúsculas en Windows); si la carpeta no existe, por su carpeta existente más cercana */
-function rutaReal(p) {
+export function rutaReal(p) {
   let actual = path.resolve(p)
   const resto = []
   while (!fs.existsSync(actual) && path.dirname(actual) !== actual) {
@@ -23,10 +23,10 @@ export function exigirDatosDePrueba(nombreScript) {
     process.exit(1)
   }
   const appdata = process.env.APPDATA ?? ''
-  const prohibidas = [path.join(appdata, 'Finanzas'), path.join(appdata, 'Finanzas-golden'), process.env.FINANZAS_GOLDEN_DIR ?? ''].filter(Boolean)
+  const prohibidas = [path.join(appdata, 'Finanzas'), path.join(appdata, 'Finanzas-dev'), path.join(appdata, 'Finanzas-golden'), process.env.FINANZAS_GOLDEN_DIR ?? ''].filter(Boolean)
   const destino = rutaReal(dir)
   if (prohibidas.some((p) => rutaReal(p) === destino)) {
-    console.error(`${nombreScript}: FINANZAS_DATA_DIR (${dir}) es la carpeta de datos reales o de la línea base del dorado. Usa una carpeta de datos de prueba.`)
+    console.error(`${nombreScript}: FINANZAS_DATA_DIR (${dir}) es la carpeta de datos reales, su copia de desarrollo o la línea base del dorado. Usa una carpeta de datos de prueba.`)
     process.exit(1)
   }
 }

@@ -10,13 +10,14 @@ Electron 44 · React 19 · TypeScript · Tailwind 4 · Recharts · SQLite con sq
 
 ```bash
 npm install
-npm run dev        # app en desarrollo
+npm run dev        # app en desarrollo, sobre una copia nueva de los datos reales
+npm run dev:conservar  # igual, con la copia de la última vez
 npm test           # Vitest
 npm run typecheck  # obligatorio antes de cada commit
 npm run build
 ```
 
-Datos de prueba separados de los reales: `FINANZAS_DATA_DIR=<carpeta>` antes de `npm run dev`. Nunca pruebes contra `%APPDATA%\Finanzas` sin una copia de seguridad hecha ese mismo día.
+`npm run dev` (`scripts/dev.mjs`) copia la base real a `%APPDATA%\Finanzas-dev` y trabaja ahí, sin el `.env` (no usa el bot). Tiene datos reales: no se lee ni se lleva al repo. Con `FINANZAS_DATA_DIR=<carpeta>` se usa esa carpeta. `npm run dev:real` abre los datos reales: nunca sin una copia de seguridad hecha ese mismo día.
 
 ### Test dorado de finanzas
 
