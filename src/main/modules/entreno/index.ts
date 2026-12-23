@@ -33,6 +33,10 @@ export const entrenoModule = defineModule({
   metricOptions: (ctx, kind) => entrenoMetricOptions(metricsServiceFor(ctx).context(), kind),
   aiTools: ENTRENO_AI_TOOLS,
   suggestions: entrenoSuggestions,
+  dataAsOf: (ctx) => {
+    const r = ctx.db.get<{ d: string | null }>('SELECT max(substr(start_time, 1, 10)) AS d FROM trn_workouts')
+    return r?.d ? { label: 'último entreno guardado', date: r.d } : null
+  },
   seed: (db) => seedEntreno(db),
   // Guarda con el boceto las semanas empezadas sin plan (no escribe nada si no falta ninguna).
   startup: (ctx) => void autosaveWeeks(ctx.db, ctx.today()),

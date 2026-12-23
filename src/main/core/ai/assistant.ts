@@ -24,6 +24,14 @@
 // - Eventos para ver el progreso: `loading` (esperando el primer trozo; `coldStart` si el modelo no
 //   estaba cargado, según `/api/ps` antes de enviar), `thinking` (razonamiento) y `tool` con su paso
 //   y un resumen breve del resultado.
+//
+// Datos exactos (parche del asistente):
+// - Las herramientas de acción solo se envían si la pregunta puede pedir un cambio, y un resultado que
+//   no cabe se acorta por elementos enteros diciendo cuántos faltan (`fitResult.ts`).
+// - Antes de enseñar la respuesta se revisa (`review`): cifras y fechas que no salen de los datos
+//   (`verify.ts`), una parte de la pregunta sin consultar o una orden sin propuesta. Se le pide que lo
+//   corrija una vez; lo que siga sin comprobarse se avisa al final del mensaje.
+// - El pie del mensaje lo escribe la app: qué se consultó, cuándo y hasta qué día llegan los datos.
 import { randomUUID } from 'node:crypto'
 import {
   AI_GROUP_MIN,
@@ -50,7 +58,7 @@ import {
   type LlmToolCall,
   type LlmToolSchema
 } from '@shared/core/ai-types'
-import { addDays } from '@shared/dates'
+import { addDays, formatDate } from '@shared/dates'
 import { UserError } from '../errors'
 import {
   DEFAULT_CHARS_PER_TOKEN,
@@ -62,12 +70,18 @@ import {
   toolsChars
 } from './contextBudget'
 import { RELATIVE_DATE_HELP, resolveDateArgs } from './fechas'
+import { clip, fitResult, isIncomplete } from './fitResult'
 import { LlmError } from './llmError'
 import { StaleChangeError } from './toolkit'
-import { classifyQuestion, toolsForScope, type ToolScope } from './toolFilter'
+import { asksBothModules, classifyQuestion, ordersChange, toolOwner, toolsForScope, wantsChange, type ToolScope } from './toolFilter'
+import { collectFacts, fixWeekdays, unverified, type Facts } from './verify'
+
+export { clip }
 
 /** Tamaño máximo de un resultado de herramienta de turnos anteriores al reenviarlo como contexto. */
 export const AI_HISTORY_TOOL_MAX_CHARS = 1500
+/** Pasos con herramientas que se dan para corregir una respuesta revisada. */
+export const REVIEW_EXTRA_STEPS = 3
 /** Longitud máxima de un mensaje de Michael. */
 export const AI_USER_TEXT_MAX = 8000
 /** Cambios máximos de una propuesta (una acción que devuelva más se rechaza). */
@@ -85,11 +99,31 @@ export interface AssistantDeps<C> {
   emit: (event: AiEvent) => void
   /** Fecha de hoy (`AAAA-MM-DD`) para el prompt de sistema. */
   today: () => string
+  /** Hasta qué día llegan los datos de cada módulo. */
+  dataAsOf?: () => DataAsOf[]
   now?: () => Date
   newId?: () => string
 }
 
+export interface DataAsOf {
+  module: string
+  label: string
+  date: string
+}
+
+/** Lo consultado en la respuesta en curso, para revisarla y para el pie. */
+interface Evidence {
+  question: string
+  results: string[]
+  args: unknown[]
+  /** Qué se consultó («los récords») y de qué módulos. */
+  sources: Set<string>
+  modules: Set<string>
+  incomplete: boolean
+}
+
 interface Run {
+  evidence: Evidence
   runId: string
   threadId: string
   controller: AbortController
@@ -102,6 +136,8 @@ interface Run {
 /** Herramientas de la respuesta en curso: el alcance (módulo) y las que se enviaron en el último paso. */
 interface StepState {
   scope: ToolScope
+  /** Van también las herramientas de acción. */
+  actions: boolean
   sent: Set<string>
 }
 
@@ -134,12 +170,15 @@ export function nearbyDays(today: string): string {
 }
 
 /** Prompt de sistema (español de España, con la fecha de hoy). No nombra la app. */
-export function systemPrompt(today: string): string {
+export function systemPrompt(today: string, asOf: readonly DataAsOf[] = []): string {
   return [
     'Eres un asistente personal que funciona en local, dentro de una aplicación de escritorio con dos secciones:',
     'Finanzas (cuentas, movimientos, presupuestos, objetivos de ahorro y patrimonio) y Entreno (sesiones, plan de la semana, objetivos, récords y rutinas).',
     'También tiene recordatorios que llegan al móvil por Telegram: su estado y lo que se respondió se consultan con core_recordatorios.',
     `Hoy es ${longDate(today)} (${today}). Días: ${nearbyDays(today)}.`,
+    ...(asOf.length
+      ? [`Hasta dónde llegan los datos guardados: ${asOf.map((d) => `${d.label}, ${d.date}`).join('; ')}. Si preguntan por días posteriores, di que puede faltar por registrar o importar; no digas que no se hizo.`]
+      : []),
     '',
     'Reglas:',
     '- Responde siempre en español de España, tuteando, de forma breve y clara.',
@@ -147,6 +186,10 @@ export function systemPrompt(today: string): string {
     `- En las herramientas, las fechas pueden ser ${RELATIVE_DATE_HELP}, y los meses AAAA-MM, «este mes» o «el mes pasado». Si una fecha es opcional y te preguntan por hoy, no la pongas.`,
     '- Un día de la semana sin más («el viernes») es el próximo, hoy incluido (el de la lista de días). Para uno ya pasado («¿qué hice el domingo?» dicho un lunes) usa «el domingo pasado» o su fecha AAAA-MM-DD. Si dudas, pon la fecha AAAA-MM-DD.',
     '- Para cualquier cifra, fecha o dato usa las herramientas. No inventes nada: si no puedes obtener un dato, dilo.',
+    '- Copia las cifras y las fechas tal como vienen en los resultados. No sumes, restes, promedies ni estimes por tu cuenta: si hace falta un cálculo, pídeselo a una herramienta.',
+    '- Los datos cambian: consulta de nuevo en cada pregunta, aunque ya aparezcan antes en la conversación.',
+    '- Si la pregunta tiene varias partes, consulta y responde todas.',
+    '- Si un resultado dice «incompleto», acota la consulta antes de responder.',
     '- Los importes, en euros con formato español (1.234,56 €).',
     '- Para encontrar ids (categorías, cuentas, ejercicios, rutinas…) usa las herramientas de listas o de búsqueda.',
     '- Solo propones cambios cuando te los piden explícitamente, y siempre con las herramientas de acción.',
@@ -172,13 +215,6 @@ export function threadTitle(text: string): string {
   return t.length < text.trim().replace(/\s+/g, ' ').length ? `${t}…` : t
 }
 
-/** Texto recortado a `max` caracteres (avisando de que se ha recortado). */
-export function clip(s: string, max: number): string {
-  if (s.length <= max) return s
-  const note = ' …[resultado recortado]'
-  return s.slice(0, Math.max(0, max - note.length)) + note
-}
-
 /** Resultado de una herramienta en JSON compacto y recortado. */
 export function toolResultText(result: unknown, max = AI_TOOL_RESULT_MAX_CHARS): string {
   let s: string
@@ -187,7 +223,16 @@ export function toolResultText(result: unknown, max = AI_TOOL_RESULT_MAX_CHARS):
   } catch {
     s = String(result)
   }
-  return clip(s ?? 'null', max)
+  return fitResult(s ?? 'null', max)
+}
+
+const WARNING_MARK = '\n\n**Aviso de la app:** '
+const FOOTER_MARK = '\n\n_Datos consultados '
+
+/** Respuesta del modelo sin lo que añade la app al final (no se le reenvía: lo imitaría). */
+export function withoutFooter(content: string): string {
+  const cuts = [content.indexOf(WARNING_MARK), content.indexOf(FOOTER_MARK)].filter((i) => i >= 0)
+  return cuts.length ? content.slice(0, Math.min(...cuts)) : content
 }
 
 /** Longitud máxima del resumen de un paso que ve Michael. */
@@ -280,8 +325,8 @@ export class Assistant<C> {
   }
 
   /** Esquemas de las herramientas tal como los recibe el modelo (`scope`: solo las de un módulo y las del núcleo). */
-  toolSchemas(scope: ToolScope = 'all'): LlmToolSchema[] {
-    return toolsForScope([...this.tools.values()], scope).map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))
+  toolSchemas(scope: ToolScope = 'all', actions = true): LlmToolSchema[] {
+    return toolsForScope([...this.tools.values()], scope).filter((t) => actions || t.kind === 'read').map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))
   }
 
   /** Caracteres por token con los que se estima ahora el contexto (para pruebas y diagnóstico). */
@@ -355,6 +400,7 @@ export class Assistant<C> {
       controller: new AbortController(),
       settings,
       extra: this.suggestionContext(input.suggestionIds),
+      evidence: { question: text, results: [], args: [], sources: new Set(), modules: new Set(), incomplete: false },
       done: Promise.resolve()
     }
     this.runs.set(runId, run)
@@ -429,11 +475,11 @@ export class Assistant<C> {
       if (m.role === 'tool')
         return {
           role: 'tool',
-          content: i > lastUser ? m.content : clip(m.content, AI_HISTORY_TOOL_MAX_CHARS),
+          content: i > lastUser ? m.content : fitResult(m.content, AI_HISTORY_TOOL_MAX_CHARS),
           toolCallId: m.toolCallId ?? '',
           toolName: m.toolName ?? ''
         }
-      return m.toolCalls?.length ? { role: 'assistant', content: m.content, toolCalls: m.toolCalls } : { role: 'assistant', content: m.content }
+      return m.toolCalls?.length ? { role: 'assistant', content: m.content, toolCalls: m.toolCalls } : { role: 'assistant', content: withoutFooter(m.content) }
     })
   }
 
@@ -457,37 +503,55 @@ export class Assistant<C> {
       const convo: LlmMessage[] = this.history(run, stored)
       // Herramientas por módulo: la pregunta (con el contexto de sugerencias) y lo usado antes.
       const lastUser = [...stored].reverse().find((m) => m.role === 'user')
-      const state: StepState = { scope: classifyQuestion(`${lastUser?.content ?? ''}${run.extra ?? ''}`, recentToolNames(stored)), sent: new Set() }
-      const system = systemPrompt(this.deps.today())
+      const recent = recentToolNames(stored)
+      if (run.extra) run.evidence.question += run.extra
+      const state: StepState = {
+        scope: classifyQuestion(`${lastUser?.content ?? ''}${run.extra ?? ''}`, recent),
+        // Una pregunta de seguimiento de una propuesta («mejor el viernes») también puede pedir un cambio.
+        actions: wantsChange(lastUser?.content ?? '') || recent.some((n) => this.tools.get(n)?.kind === 'action'),
+        sent: new Set()
+      }
+      const system = systemPrompt(this.deps.today(), this.asOf())
       const noMoreTools = 'Ya no puedes usar más herramientas: responde con lo que tienes.'
       const contextTokens = provider.contextTokens ?? DEFAULT_CONTEXT_TOKENS
       const coldStart = await this.isColdStart(provider, run.settings.model, signal)
       let retried = false
+      let reviewed = false
+      let blank = false
+      let maxSteps = AI_MAX_TOOL_STEPS
       for (let step = 0; ; step++) {
-        const schemas = this.toolSchemas(state.scope)
-        const allowTools = step < AI_MAX_TOOL_STEPS && schemas.length > 0
+        const schemas = this.toolSchemas(state.scope, state.actions)
+        const allowTools = step < maxSteps && schemas.length > 0
         // Primer paso con las herramientas de un solo módulo: si contesta sin usar ninguna, puede que la
         // pregunta se clasificara mal y se repite con todas. Mientras tanto su texto se retiene (no se
         // emite) para que Michael no lo vea dos veces; si no hace falta repetir, se emite de golpe.
-        const tentative = step === 0 && !retried && allowTools && schemas.length < this.tools.size
+        const tentative = step === 0 && !retried && allowTools && schemas.length < this.toolSchemas('all', state.actions).length
+        // Una respuesta con datos no se enseña hasta revisarla.
+        const checked = tentative || step > 0
         let held = ''
         const tools = allowTools ? schemas : undefined
         const tail: LlmMessage[] = allowTools ? [] : [{ role: 'system', content: noMoreTools }]
-        const budget = historyBudgetTokens({
-          contextTokens,
-          systemChars: system.length + messagesChars(tail),
-          toolsChars: toolsChars(tools),
-          think: run.settings.think,
-          charsPerToken: this.charsPerToken
-        })
-        const messages: LlmMessage[] = [{ role: 'system', content: system }, ...fitHistory(convo, budget, this.charsPerToken), ...tail]
+        const budgetFor = (think: boolean) =>
+          historyBudgetTokens({
+            contextTokens,
+            systemChars: system.length + messagesChars(tail),
+            toolsChars: toolsChars(tools),
+            think,
+            charsPerToken: this.charsPerToken
+          })
+        const turn = convo.slice(convo.map((m) => m.role).lastIndexOf('user'))
+        // Si con razonamiento no caben los datos de este turno, en este paso van antes los datos.
+        const think = run.settings.think && !blank && messagesChars(turn) <= budgetFor(true) * this.charsPerToken
+        const fitted = fitHistory(convo, budgetFor(think), this.charsPerToken)
+        run.evidence.incomplete = fitted.slice(fitted.map((m) => m.role).lastIndexOf('user')).some((m) => m.role === 'tool' && isIncomplete(m.content))
+        const messages: LlmMessage[] = [{ role: 'system', content: system }, ...fitted, ...tail]
         const sentChars = messagesChars(messages) + toolsChars(tools)
         state.sent = new Set(tools?.map((t) => t.name) ?? [])
         const req = {
           model: run.settings.model,
           messages,
           ...(tools ? { tools } : {}),
-          think: run.settings.think,
+          think,
           keepAlive: run.settings.keepAlive,
           signal
         }
@@ -503,12 +567,19 @@ export class Assistant<C> {
         try {
           for await (const chunk of provider.chat(req)) {
             if (signal.aborted) throw new LlmError('aborted', 'Respuesta cancelada.')
-            endLoading()
             if (chunk.type === 'delta') {
               text += chunk.text
-              if (tentative) held += chunk.text
-              else this.emit({ type: 'delta', runId, threadId, text: chunk.text })
-            } else if (chunk.type === 'thinking') this.emit({ type: 'thinking', runId, threadId, text: chunk.text })
+              // Con una cifra, se retiene desde ahí hasta comprobarla.
+              if (checked || held || /\d/.test(chunk.text)) {
+                held += chunk.text
+                continue
+              }
+              endLoading()
+              this.emit({ type: 'delta', runId, threadId, text: chunk.text })
+            } else if (chunk.type === 'thinking') {
+              endLoading()
+              this.emit({ type: 'thinking', runId, threadId, text: chunk.text })
+            }
             else if (chunk.type === 'toolCalls') calls.push(...chunk.calls)
             else {
               this.charsPerToken = calibrateCharsPerToken(this.charsPerToken, sentChars, chunk.promptTokens)
@@ -525,8 +596,37 @@ export class Assistant<C> {
           step--
           continue
         }
+        if (calls.length === 0 || !allowTools) {
+          // Respuesta en blanco (a veces todo se queda en el razonamiento): se le pide otra vez, sin razonar.
+          if (!text.trim()) {
+            if (!blank) {
+              blank = true
+              convo.push({ role: 'system', content: 'No has escrito ninguna respuesta. Escríbela ahora con los datos que tienes o consulta lo que falte.' })
+              maxSteps = Math.max(maxSteps, step + 1 + REVIEW_EXTRA_STEPS)
+              continue
+            }
+            text = held = proposals.length ? 'Revisa la propuesta y confírmala en su tarjeta.' : 'No he conseguido preparar la respuesta. Vuelve a preguntármelo, si puede ser con algo más concreto.'
+          }
+          const facts = this.facts(run)
+          text = fixWeekdays(text, facts)
+          held = fixWeekdays(held, facts)
+          const problems = reviewed ? null : this.review(run, text, proposals)
+          if (problems) {
+            reviewed = true
+            // Aunque ya hubiera gastado los pasos, tiene margen para consultar lo que falta.
+            maxSteps = Math.max(maxSteps, step + 1 + REVIEW_EXTRA_STEPS)
+            if (problems.widen) state.scope = 'all'
+            if (problems.change) state.actions = true
+            convo.push({ role: 'assistant', content: text }, { role: 'system', content: problems.message })
+            text = ''
+            continue
+          }
+          const extra = this.closing(run, text)
+          text += extra
+          if (held || extra) this.emit({ type: 'delta', runId, threadId, text: held + extra })
+          break
+        }
         if (held) this.emit({ type: 'delta', runId, threadId, text: held })
-        if (!allowTools || calls.length === 0) break
         // Ids únicos dentro del paso (el proveedor puede no darlos).
         const seen = new Set<string>()
         const unique = calls.map((c) => {
@@ -549,6 +649,7 @@ export class Assistant<C> {
       this.emit({ type: 'done', runId, threadId })
     } catch (e) {
       if (text.trim() || proposals.length) {
+        text += this.closing(run, text)
         try {
           await this.finish(run, text, proposals)
         } catch (err) {
@@ -564,6 +665,67 @@ export class Assistant<C> {
       this.runs.delete(runId)
       if (this.byThread.get(threadId) === runId) this.byThread.delete(threadId)
     }
+  }
+
+  private asOf(): DataAsOf[] {
+    try {
+      return this.deps.dataAsOf?.() ?? []
+    } catch {
+      return []
+    }
+  }
+
+  private facts(run: Run): Facts {
+    const e = run.evidence
+    return collectFacts([...e.results, ...this.asOf().map((d) => JSON.stringify(d))], e.args, e.question, this.deps.today())
+  }
+
+  private unverified(run: Run, text: string): string[] {
+    return unverified(text, this.facts(run))
+  }
+
+  /** Qué falla en una respuesta antes de enseñarla, dicho para el modelo. `null` si nada. */
+  private review(run: Run, text: string, proposals: readonly AiProposal[]): { message: string; widen: boolean; change: boolean } | null {
+    const e = run.evidence
+    const out: string[] = []
+    let widen = false
+    let change = false
+    if (e.sources.size && asksBothModules(e.question)) {
+      const missing = (['finanzas', 'entreno'] as const).filter((m) => !e.modules.has(m))
+      if (missing.length) {
+        widen = true
+        out.push(`La pregunta tiene también una parte de ${missing.join(' y ')} y no la has consultado, así que no puedes decir que no hay datos. Consúltala ahora y responde a todo.`)
+      }
+    }
+    if (!proposals.length && ordersChange(e.question) && !text.includes('?')) {
+      change = true
+      out.push('Te ha pedido un cambio y no has preparado ninguna propuesta. Usa ahora la herramienta de acción que corresponda; si no se puede, explica por qué.')
+    }
+    const bad = this.unverified(run, text)
+    if (bad.length)
+      out.push(
+        `Estos datos de tu respuesta no están en los resultados: ${bad.slice(0, 10).join(', ')}. Consúltalos con una herramienta, corrígelos o quítalos. No calcules ni inventes nada.`
+      )
+    if (!out.length) return null
+    return { message: `Revisión automática de tu borrador (Michael no lo ha visto). ${out.join(' ')} Después escribe la respuesta definitiva y completa a su pregunta, «${withoutFooter(e.question).slice(0, 500)}», directa, sin disculparte ni mencionar esta revisión.`, widen, change }
+  }
+
+  /** Lo que añade la app al final: avisos y de dónde y de cuándo son los datos. */
+  private closing(run: Run, text: string): string {
+    if (!text.trim()) return ''
+    const e = run.evidence
+    const warnings: string[] = []
+    const bad = this.unverified(run, text)
+    if (bad.length) warnings.push(`no he podido comprobar con tus datos: ${bad.slice(0, 10).join(', ')}.`)
+    if (e.incomplete) warnings.push('había más datos de los que caben en una consulta y la respuesta puede estar incompleta. Prueba con menos fechas o algo más concreto.')
+    let out = warnings.length ? WARNING_MARK + warnings.join(' Además, ') : ''
+    if (e.sources.size) {
+      const n = this.now()
+      const two = (x: number) => String(x).padStart(2, '0')
+      const until = this.asOf().filter((d) => e.modules.has(d.module)).map((d) => `${capitalize(d.label)}: ${formatDate(d.date)}.`)
+      out += `${FOOTER_MARK}el ${formatDate(this.deps.today())} a las ${two(n.getHours())}:${two(n.getMinutes())}: ${[...e.sources].join(', ')}.${until.length ? ` ${until.join(' ')}` : ''}_`
+    }
+    return out
   }
 
   /** Guarda el mensaje final del asistente (con las propuestas de toda la respuesta) y lo emite. */
@@ -607,7 +769,10 @@ export class Assistant<C> {
     const tool = this.tools.get(call.name)
     const base = { runId: run.runId, threadId: run.threadId, name: call.name, label: tool?.label ?? call.name, step }
     this.emit({ type: 'tool', ...base, state: 'start' })
-    if (tool && !state.sent.has(tool.name)) state.scope = 'all'
+    if (tool && !state.sent.has(tool.name)) {
+      state.scope = 'all'
+      if (tool.kind === 'action') state.actions = true
+    }
     try {
       if (!tool) throw new Error(`La herramienta «${call.name}» no existe. Usa solo las herramientas que tienes.`)
       const args = resolveDateArgs(call.arguments, this.deps.today())
@@ -630,7 +795,18 @@ export class Assistant<C> {
           : { estado: 'sin cambios', motivo: 'Ningún registro cumple lo pedido o ya está así. No se ha creado ninguna propuesta.' }
       }
       this.emit({ type: 'tool', ...base, state: 'end', ok: true, summary })
-      return toolResultText(result)
+      const content = toolResultText(result)
+      const e = run.evidence
+      e.results.push(content)
+      e.args.push(args)
+      if (tool.kind === 'read') {
+        const metric = (args as { metrica?: unknown } | null)?.metrica
+        const name = (result as { metrica?: unknown } | null)?.metrica
+        e.sources.add(typeof name === 'string' ? name : tool.label.replace(/^\p{L}+ndo /u, ''))
+        const owner = typeof metric === 'string' ? metric.split('.')[0] : toolOwner(tool.name)
+        if (owner) e.modules.add(owner)
+      }
+      return content
     } catch (e) {
       this.emit({ type: 'tool', ...base, state: 'end', ok: false, summary: shortSummary(errorMessage(e)) })
       return clip(`Error: ${errorMessage(e)}`, AI_TOOL_RESULT_MAX_CHARS)

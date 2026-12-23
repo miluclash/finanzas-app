@@ -130,7 +130,7 @@ describe('asistente: respuestas y eventos', () => {
     expect(req.messages[0].role).toBe('system')
     expect(req.model).toBe('qwen3.5:9b')
     expect(req.think).toBe(false)
-    expect(req.tools?.map((t) => t.name)).toEqual(['core_eco', 'core_enorme', 'core_falla', 'core_cosas_poner'])
+    expect(req.tools?.map((t) => t.name)).toEqual(['core_eco', 'core_enorme', 'core_falla'])
   })
 
   it('el prompt de sistema va en español, con la fecha de hoy, y deja claro que las acciones solo proponen', () => {

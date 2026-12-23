@@ -3,7 +3,7 @@
 // carga, razonamiento y pasos con resumen, `keepAlive` de los ajustes, límite de contexto y su
 // calibración, y el prompt que prohíbe pedir la fecha.
 import { describe, expect, it } from 'vitest'
-import { AI_STEP_SUMMARY_MAX, Assistant, nearbyDays, recentToolNames, shortSummary, summarizeToolResult, systemPrompt } from '../../../src/main/core/ai/assistant'
+import { AI_STEP_SUMMARY_MAX, Assistant, nearbyDays, recentToolNames, shortSummary, summarizeToolResult, systemPrompt, withoutFooter } from '../../../src/main/core/ai/assistant'
 import { messagesChars, toolsChars } from '../../../src/main/core/ai/contextBudget'
 import { UserError } from '../../../src/main/core/errors'
 import type { AiActionToolDef, AiEvent, AiMessage, AiToolDef, LlmChunk } from '../../../src/shared/core/ai-types'
@@ -47,6 +47,8 @@ const TOOLS: AiToolDef<Ctx>[] = [
   propose
 ]
 
+const LECTURA = TOOLS.filter((t) => t.kind === 'read').map((t) => t.name)
+
 function setup(script?: Script, opts: { contextTokens?: number; loaded?: string[] | null } = {}) {
   const ctx: Ctx = { seen: [] }
   const store = new MemoryStore()
@@ -73,11 +75,14 @@ describe('asistente F7: herramientas por módulo', () => {
     const s = setup((req, n) => (req.messages.at(-1)?.role === 'user' ? calls([req.tools![1].name, {}]) : text(`ok ${n}`)))
     const primera = () => s.provider.requests.filter((r) => r.messages.at(-1)?.role === 'user').at(-1)!
     await s.ask('¿Cuánto he gastado este mes?')
+    // Sin pedir ningún cambio, las de acción no van
+    expect(names(primera())).toEqual(['core_metricas', 'finanzas_resumen'])
+    await s.ask('Apunta un gasto')
     expect(names(primera())).toEqual(['core_metricas', 'finanzas_resumen', 'finanzas_cosa_crear'])
     await s.ask('¿Qué entreno me toca hoy?')
     expect(names(primera())).toEqual(['core_metricas', 'entreno_dia', 'entreno_falla'])
     await s.ask('¿Cómo voy con mis objetivos?')
-    expect(names(primera())).toEqual(TOOLS.map((t) => t.name))
+    expect(names(primera())).toEqual(LECTURA)
   })
 
   it('una pregunta sin pistas sigue el módulo de lo que se usó antes en la conversación', async () => {
@@ -93,19 +98,19 @@ describe('asistente F7: herramientas por módulo', () => {
     await s.ask('¿Cuánto he gastado?')
     expect(names(s.provider.requests[0])).not.toContain('entreno_dia')
     expect(s.ctx.seen).toEqual([{ tool: 'entreno_dia', args: { fecha: '2026-11-25' } }])
-    expect(names(s.provider.requests[1])).toEqual(TOOLS.map((t) => t.name))
+    expect(names(s.provider.requests[1])).toEqual(LECTURA)
     expect(toolEvents(s.log.events).at(-1)).toMatchObject({ state: 'end', ok: true })
   })
 
   it('mala clasificación: si con las de un módulo contesta sin herramientas, repite una vez con todas y el primer texto no se ve', async () => {
-    const s = setup((req, n) => (n === 0 ? text('No tengo ', 'ese dato.') : req.tools?.length === TOOLS.length && n === 1 ? calls(['entreno_dia', {}]) : text('Hoy descansas.')))
+    const s = setup((req, n) => (n === 0 ? text('No tengo ', 'ese dato.') : req.tools?.length === LECTURA.length && n === 1 ? calls(['entreno_dia', {}]) : text('Hoy descansas.')))
     await s.ask('¿Cuánto gasté hoy?')
-    expect(names(s.provider.requests[0])).toEqual(['core_metricas', 'finanzas_resumen', 'finanzas_cosa_crear'])
-    expect(names(s.provider.requests[1])).toEqual(TOOLS.map((t) => t.name))
+    expect(names(s.provider.requests[0])).toEqual(['core_metricas', 'finanzas_resumen'])
+    expect(names(s.provider.requests[1])).toEqual(LECTURA)
     expect(s.provider.requests).toHaveLength(3)
     const deltas = s.log.events.filter((e) => e.type === 'delta').map((e) => (e as { text: string }).text)
-    expect(deltas.join('')).toBe('Hoy descansas.')
-    expect(s.store.messages.filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual(['', 'Hoy descansas.'])
+    expect(deltas.join('')).toMatch(/^Hoy descansas\.\n\n_Datos consultados el 25\/11\/2026 a las \d\d:\d\d: entreno_dia\._$/)
+    expect(s.store.messages.filter((m) => m.role === 'assistant').map((m) => withoutFooter(m.content))).toEqual(['', 'Hoy descansas.'])
   })
 
   it('solo se repite una vez, y si con todas tampoco usa herramientas, su respuesta es la que vale', async () => {
@@ -125,7 +130,7 @@ describe('asistente F7: herramientas por módulo', () => {
     const s = setup((_req, n) => (n === 0 ? [{ type: 'delta', text: 'Miro…' }, ...calls(['finanzas_resumen', {}])] : text('Has gastado 3.')))
     await s.ask('¿Cuánto gasté hoy?')
     expect(s.provider.requests).toHaveLength(2)
-    expect(s.log.events.filter((e) => e.type === 'delta').map((e) => (e as { text: string }).text)).toEqual(['Miro…', 'Has gastado 3.'])
+    expect(s.log.events.filter((e) => e.type === 'delta').map((e) => withoutFooter((e as { text: string }).text))).toEqual(['Miro…', 'Has gastado 3.'])
     const todas = setup(() => text('Hola', ', ¿qué tal?'))
     await todas.ask('Hola')
     expect(todas.provider.requests).toHaveLength(1)

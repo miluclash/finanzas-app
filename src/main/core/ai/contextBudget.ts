@@ -9,6 +9,7 @@
 // Si Ollama reutiliza la caché del prompt, `prompt_eval_count` puede contar solo los tokens nuevos;
 // por eso una proporción fuera de lo razonable (`CHARS_PER_TOKEN_MIN`…`MAX`) se descarta.
 import type { LlmMessage, LlmToolSchema } from '@shared/core/ai-types'
+import { fitResult } from './fitResult'
 
 /** Caracteres por token al empezar (prudente: texto en español con mucho JSON). */
 export const DEFAULT_CHARS_PER_TOKEN = 3
@@ -65,12 +66,6 @@ export function historyBudgetTokens(b: BudgetInput): number {
   return Math.max(0, b.contextTokens - estimateTokens(b.systemChars + b.toolsChars, b.charsPerToken) - reserve)
 }
 
-function clipText(s: string, max: number): string {
-  if (s.length <= max) return s
-  const note = ' …[resultado recortado]'
-  return s.slice(0, Math.max(0, max - note.length)) + note
-}
-
 /**
  * Historial que cabe en `budgetTokens`. Siempre se queda el turno actual (desde la última pregunta de
  * Michael); de lo anterior, los mensajes más recientes que quepan, sin huecos y sin empezar por un
@@ -95,7 +90,7 @@ export function fitHistory(messages: readonly LlmMessage[], budgetTokens: number
       if (m.role !== 'tool' || m.content.length <= MIN_TOOL_RESULT_CHARS) continue
       const target = Math.max(MIN_TOOL_RESULT_CHARS, m.content.length - (used - budgetChars))
       const before = m.content.length
-      m.content = clipText(m.content, target)
+      m.content = fitResult(m.content, target)
       used -= before - m.content.length
     }
     return current

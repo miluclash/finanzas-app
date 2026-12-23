@@ -19,6 +19,10 @@ export const finanzasModule = defineModule({
   metricOptions: (ctx, kind) => finanzasMetricOptions(ctx, kind),
   aiTools: FINANZAS_AI_TOOLS,
   suggestions: (ctx) => finanzasSuggestions(ctx),
+  dataAsOf: (ctx) => {
+    const r = ctx.db.get<{ d: string | null }>("SELECT max(date) AS d FROM transactions WHERE status = 'CONFIRMED' AND date <= ?", [ctx.today()])
+    return r?.d ? { label: 'último movimiento apuntado', date: r.d } : null
+  },
   reminderChecks: FINANZAS_REMINDER_CHECKS,
   seed: (db) => {
     seedIfEmpty(db)
