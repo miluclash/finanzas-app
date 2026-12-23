@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { rutaReal } from './datos-prueba.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BASE = 'finanzas.sqlite'
@@ -23,10 +24,24 @@ const fail = (msg) => {
   process.exit(1)
 }
 
+/** Con la app abierta, Windows no deja abrir el archivo de bloqueo de su perfil (y se borra solo al cerrarla). */
+function abierta(destino) {
+  try {
+    fs.closeSync(fs.openSync(path.join(destino, 'electron', 'lockfile'), 'r+'))
+    return false
+  } catch (e) {
+    return e.code !== 'ENOENT'
+  }
+}
+
 function prepararCopia(origen, destino, conservar) {
+  if (rutaReal(origen) === rutaReal(destino)) fail(`${destino} es un enlace a tus datos reales. No sigo.`)
   const base = path.join(destino, BASE)
   if (fs.existsSync(destino) && fs.readdirSync(destino).length > 0 && !fs.existsSync(path.join(destino, MARCA)))
     fail(`${destino} ya existe y no la ha creado este comando. No la toco: muévela o cámbiale el nombre.`)
+  if (abierta(destino)) fail('La app de pruebas ya está abierta. Ciérrala (también en la bandeja) y vuelve a probar.')
+  // Un token pegado en la copia haría que compitiese con la app instalada por el bot.
+  fs.rmSync(path.join(destino, '.env'), { force: true })
   if (conservar && fs.existsSync(base)) return 'Se usa la copia de prueba de la última vez.'
   fs.mkdirSync(destino, { recursive: true })
   fs.writeFileSync(path.join(destino, MARCA), 'Carpeta de pruebas de npm run dev. Se puede borrar.\n')
@@ -49,8 +64,11 @@ const env = { ...process.env }
 if (args.includes('--real')) {
   delete env.FINANZAS_DATA_DIR
   console.warn('\nATENCIÓN: vas a trabajar con tus datos REALES. Haz antes una copia de seguridad y cierra la app instalada.\n')
-} else if (env.FINANZAS_DATA_DIR) console.log(`\nDatos de FINANZAS_DATA_DIR: ${env.FINANZAS_DATA_DIR}\n`)
-else {
+} else if (env.FINANZAS_DATA_DIR) {
+  if (env.APPDATA && rutaReal(env.FINANZAS_DATA_DIR) === rutaReal(path.join(env.APPDATA, 'Finanzas')))
+    fail('FINANZAS_DATA_DIR apunta a tus datos reales. Para usarlos a propósito está «npm run dev:real».')
+  console.log(`\nDatos de FINANZAS_DATA_DIR: ${env.FINANZAS_DATA_DIR}\n`)
+} else {
   if (!env.APPDATA) fail('No encuentro la carpeta de datos (falta APPDATA). Define FINANZAS_DATA_DIR.')
   const destino = path.join(env.APPDATA, 'Finanzas-dev')
   try {
@@ -66,5 +84,5 @@ if (!args.includes('--solo-copia')) {
   const hijo = spawn(process.execPath, [vite, 'dev', ...args.filter((a) => !propios.includes(a))], { cwd: root, env, stdio: 'inherit' })
   // Ctrl+C llega también al hijo: se espera a que cierre la app con orden.
   process.on('SIGINT', () => undefined)
-  hijo.on('exit', (code) => process.exit(code ?? 0))
+  hijo.on('exit', (code) => process.exit(code ?? 1))
 }

@@ -44,8 +44,20 @@ function dataDir(): string {
   return path.join(app.getPath('appData'), 'Finanzas')
 }
 
-/** Con una carpeta de datos aparte (`npm run dev`, e2e): no es la app de verdad. */
-const dePrueba = !app.isPackaged && !!process.env.FINANZAS_DATA_DIR
+function mismaCarpeta(a: string, b: string): boolean {
+  try {
+    return fs.realpathSync.native(a).toLowerCase() === fs.realpathSync.native(b).toLowerCase()
+  } catch {
+    return false // alguna no existe todavía
+  }
+}
+
+/**
+ * Con una carpeta de datos aparte (`npm run dev`, e2e): no es la app de verdad. Si la variable apunta a los
+ * datos reales no cuenta: tiene que compartir el bloqueo con la instalada para no abrir la misma base dos veces.
+ */
+const dePrueba =
+  !app.isPackaged && !!process.env.FINANZAS_DATA_DIR && !mismaCarpeta(dataDir(), path.join(app.getPath('appData'), 'Finanzas'))
 // La caché y el bloqueo de «una sola copia» van con esos datos: así se puede tener abierta a la vez la instalada.
 if (dePrueba) app.setPath('userData', path.join(path.resolve(dataDir()), 'electron'))
 

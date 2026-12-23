@@ -50,6 +50,25 @@ describe('npm run dev con copia', () => {
     expect(base(dev)).toBe('de otro')
   })
 
+  it('un token pegado en la copia no sobrevive, ni con --conservar', () => {
+    dev_()
+    for (const args of [[], ['--conservar']]) {
+      fs.writeFileSync(path.join(dev, '.env'), 'CLAVE=inventada')
+      expect(dev_(args).status).toBe(0)
+      expect(fs.existsSync(path.join(dev, '.env'))).toBe(false)
+    }
+  })
+
+  it('se niega si la carpeta es la real: por FINANZAS_DATA_DIR o por un enlace', () => {
+    expect(dev_([], { FINANZAS_DATA_DIR: real }).status).toBe(1)
+    fs.writeFileSync(path.join(real, '.copia-de-prueba'), '')
+    fs.mkdirSync(path.join(real, 'backups'))
+    fs.symlinkSync(real, dev, 'junction')
+    expect(dev_().status).toBe(1)
+    expect(fs.readdirSync(real).sort()).toEqual(['.copia-de-prueba', '.env', 'backups', 'finanzas.sqlite'])
+    fs.unlinkSync(dev)
+  })
+
   it('sin base real quita la copia vieja; con FINANZAS_DATA_DIR o --real no copia nada', () => {
     dev_()
     fs.rmSync(path.join(real, 'finanzas.sqlite'))

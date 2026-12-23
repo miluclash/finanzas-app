@@ -21,9 +21,9 @@ Después hay que separar a mano lo que es nombre de la app de lo que es el módu
 | Archivo | Qué | Riesgo al cambiarlo |
 |---|---|---|
 | `electron-builder.yml` | `appId: com.miluclash.finanzas` (línea 1) | Windows lo trata como otra app: instalación nueva, no actualización |
-| `src/main/index.ts` | `app.setAppUserModelId('com.miluclash.finanzas')` (línea 384) | Debe coincidir con el appId (notificaciones, barra de tareas) |
+| `src/main/index.ts` | `app.setAppUserModelId('com.miluclash.finanzas')` (línea 403) | Debe coincidir con el appId (notificaciones, barra de tareas) |
 | `src/main/index.ts` | Carpeta de datos `path.join(app.getPath('appData'), 'Finanzas')` (línea 44) | La app arrancaría sin datos. Hace falta migrar `%APPDATA%\Finanzas` |
-| `src/main/index.ts` | Archivo `finanzas.sqlite` (línea 194) | Igual que el anterior |
+| `src/main/index.ts` | Archivo `finanzas.sqlite` (línea 213) | Igual que el anterior |
 | `electron-builder.yml` | `publish.repo: finanzas-app` (línea 39) | Si se renombra el repo de GitHub, el autoupdater busca releases en el sitio viejo |
 | `src/main/core/updater.ts` | Comentario sobre `%APPDATA%\Finanzas` (línea 3) | Solo documentación. Antes estaba en `src/main/updater.ts` |
 | `scripts/golden-capture.mjs` | Lee `%APPDATA%\Finanzas\finanzas.sqlite` como origen de la captura (líneas 6, 23-24, 48 y 66; salvo `FINANZAS_DATA_DIR`) | Si cambia la carpeta de datos, hay que cambiar también este script |
@@ -34,9 +34,9 @@ Después hay que separar a mano lo que es nombre de la app de lo que es el módu
 
 | Variable | Dónde |
 |---|---|
-| `FINANZAS_DATA_DIR` | `src/main/index.ts` (43), `src/main/core/updater.ts` (43), `scripts/e2e.mjs` (2, 8, 31), `scripts/ai-bateria.mjs` (15, 17, 196), `scripts/datos-prueba.mjs` (20-29), `scripts/screenshots.mjs` (5 y 37), `scripts/golden-capture.mjs` (6, 23 y 66), `tests/core/reglas.test.ts` (126-127: fija qué archivos la leen), `CLAUDE.md` (19), `README.md` (167-168, 172) |
+| `FINANZAS_DATA_DIR` | `src/main/index.ts` (43), `src/main/core/updater.ts` (43), `scripts/e2e.mjs` (2, 8, 31), `scripts/ai-bateria.mjs` (15, 17, 196), `scripts/datos-prueba.mjs` (20-29), `scripts/screenshots.mjs` (5 y 37), `scripts/golden-capture.mjs` (6, 23 y 66), `scripts/dev.mjs`, `tests/core/reglas.test.ts` (126-127: fija qué archivos la leen), `CLAUDE.md` (19), `README.md` (167-168, 172) |
 | `FINANZAS_DATOS_PRUEBA_DIR` | `tests/datos-prueba.local.test.ts` (4 y 13, comentarios en 3-5; nueva en F2), `scripts/e2e.mjs` (44: la pasa a la prueba de datos de prueba). Solo para el test de datos de prueba y el e2e |
-| `FINANZAS_TEST_OPEN_FILE` | `src/main/index.ts` (171), `scripts/e2e.mjs` (54 y 160 comentario). Nueva en F7 (e2e): salta el diálogo nativo de abrir archivo |
+| `FINANZAS_TEST_OPEN_FILE` | `src/main/index.ts` (190), `scripts/e2e.mjs` (54 y 160 comentario). Nueva en F7 (e2e): salta el diálogo nativo de abrir archivo |
 | `FINANZAS_GOLDEN_DIR` | `tests/golden-finanzas.local.test.ts` (5 y 17), `scripts/golden-capture.mjs` (6, 24 y 100), `scripts/datos-prueba.mjs` (26: lista de carpetas prohibidas), `CLAUDE.md` (24), `docs/CHANGELOG.md` (11) |
 | `FINANZAS_GOLDEN_UPDATE` | `tests/golden-finanzas.local.test.ts` (22), `scripts/golden-capture.mjs` (100) (variable interna: `1` = modo captura) |
 | `FINANZAS_HEVY_FILE` | `tests/hevy-real.local.test.ts` (1-2 comentarios, 13). Nueva en F3. Solo para la prueba con el CSV real de Hevy, que nunca va al repo |
@@ -47,7 +47,7 @@ Después hay que separar a mano lo que es nombre de la app de lo que es el módu
 |---|---|
 | `package.json` | `name: finanzas-app` (línea 2), `productName: Finanzas` (línea 3), `description` (línea 5) |
 | `electron-builder.yml` | `productName` (línea 2), `artifactName: Finanzas-Setup-${version}` (línea 23), `shortcutName` (línea 30) |
-| `src/main/index.ts` | Constante `APP_TITLE = 'Finanzas'` (línea 61): título de la ventana principal y tooltip de la bandeja (F8). Título de los diálogos `mostrarDialogo` de aviso y de reintento (líneas 300 y 314) y del error al abrir la base de datos (línea 389). El `showMessageBoxSync` está en el helper de la línea 153 |
+| `src/main/index.ts` | Constante `APP_TITLE = 'Finanzas'` (línea 78; «Finanzas (pruebas)» con datos aparte): título de la ventana principal y tooltip de la bandeja (F8). Título de los diálogos `mostrarDialogo` de aviso y de reintento (líneas 319 y 333) y del error al abrir la base de datos (línea 408). El `showMessageBoxSync` está en el helper de la línea 312 |
 | `src/main/core/coreMigrations.ts` | Texto inicial del recordatorio semanal «Recuerda hacer la verificación de saldos de las cuentas de Finanzas» (migración 1005, línea 45). Nuevo en F8. La migración está publicada: no se edita. Si Michael no ha cambiado el texto, el parche de nombre añade una migración nueva que lo actualiza |
 | `src/renderer/index.html` | `<title>` (línea 10) |
 | `src/renderer/src/core/shell/Sidebar.tsx` | Cabecera de la barra lateral: texto «Finanzas» (línea 64, visible con la barra desplegada). Antes estaba en `src/renderer/src/components/Layout.tsx` (línea 60) |
